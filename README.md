@@ -14,6 +14,13 @@ TOKEN=some-shared-secret PORT=8787 node server/server.mjs
 
 Open `http://<host>:8787`. `TOKEN` is optional, but without it anyone who can reach the port can post. The page itself has no auth, so put it on your internal network or VPN. Colours are given out in the order Orcas first report. The order is kept in `~/.orca-mascots-instances.json` (or `STATE_FILE`); delete it to reset.
 
+Or with Docker, keeping the colour order in a volume:
+
+```sh
+docker build -t orca-mascots .
+docker run -d --name orca-mascots --restart unless-stopped -p 8787:8787 -e TOKEN=some-shared-secret -v orca-mascots:/data orca-mascots
+```
+
 To try the page without any Orca, run `node server/demo.mjs`. It adds three fake devs that cycle through every state.
 
 The office's windows and lighting follow Québec City. The page works out the sun's height there for dawn, day, dusk and night, so the clock and light work even offline. The server fetches the current weather from [Open-Meteo](https://open-meteo.com) every 10 minutes, with no API key: clouds, rain, snow, fog and thunderstorms show in the windows and dim the room, and the ceiling lamps come on when it's dark enough. The city is `PLACE` in `server/server.mjs`. To preview other times or weather, add `?at=2026-12-12T23:30-05:00` and/or `?weather=73` (a WMO weather code) to the page URL.

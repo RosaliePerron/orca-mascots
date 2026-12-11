@@ -157,5 +157,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
   }, 25_000)
   void refreshWeather()
   setInterval(refreshWeather, WEATHER_EVERY)
+  process.on('SIGTERM', () => process.exit()) // ponytail: as PID 1 in Docker, Node ignores SIGTERM otherwise; state is saved synchronously, nothing to flush
   server.listen(PORT, () => console.log(`Orca Mascots on http://localhost:${PORT}${TOKEN ? '' : ' (no TOKEN: anyone can report)'}`))
 }
