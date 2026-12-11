@@ -14,11 +14,11 @@ TOKEN=some-shared-secret PORT=8787 node server/server.mjs
 
 Open `http://<host>:8787`. `TOKEN` is optional, but without it anyone who can reach the port can post. The page itself has no auth, so put it on your internal network or VPN. Colours are given out in the order Orcas first report. The order is kept in `~/.orca-mascots-instances.json` (or `STATE_FILE`); delete it to reset.
 
-Or with Docker, keeping the colour order in a volume:
+Or with Docker Compose, which keeps the colour order in a volume and restarts the server with the machine:
 
 ```sh
-docker build -t orca-mascots .
-docker run -d --name orca-mascots --restart unless-stopped -p 8787:8787 -e TOKEN=some-shared-secret -v orca-mascots:/data orca-mascots
+echo TOKEN=some-shared-secret > .env
+docker compose up -d --build      # same command to update after a git pull
 ```
 
 To try the page without any Orca, run `node server/demo.mjs`. It adds three fake devs that cycle through every state.
