@@ -1,50 +1,66 @@
 # Orca Mascots
 
-A shared office for your team's agents. Each dev installs the Orca plugin. It reports their agents to one server, and the server's web page shows every agent as the animated Claude mascot at its desk. Each Orca gets its own colour.
+A shared office for your team's coding agents. Every agent running in a dev's Orca shows up on one web page as the animated Claude mascot at its own desk: typing while it works, wandering the office with a `?` when it's waiting on you, celebrating when a turn ends, and dozing off when there's nothing to do. Each dev's agents wear that dev's colour.
 
-- **Plugin** (this folder): an Orca `trusted-worker` with no panel. It follows agent status events and tool calls, and posts every agent's mood to the server (on each change, and every 20 s as a heartbeat). A status bar item shows `Mascots: N`, `offline` or `off`.
-- **Server** (`server/`): Node stdlib only, no install. It takes reports, assigns colours, and streams the state to the page over SSE.
-- **Page** (`server/public/`): one open-plan office that every Orca's agents share, each at a desk scattered somewhere on the floor (the same spot while it stays); each Orca's agents wear its colour. The header's legend maps each colour to its dev, ranked by tokens used today (hover a chip for the exact count and its agents). The mascot engine is a copy of the mascot mod's `hooks/critter.tsx` (same sprite, rules and animations), drawn on a canvas.
+It has two parts:
 
-## Run the server
+- **The server** (`server/`) collects reports from every dev's Orca and serves the office page. Node standard library only, nothing to install.
+- **The Orca plugin** (this repo's root) runs in each dev's Orca and sends the server their agents' state.
+
+## 1. Run the server (once, for the team)
+
+With Docker Compose:
+
+```sh
+git clone https://github.com/RosaliePerron/orca-mascots.git && cd orca-mascots
+echo TOKEN=some-shared-secret > .env
+docker compose up -d --build      # same command to update after a git pull
+```
+
+Or with Node 18+:
 
 ```sh
 TOKEN=some-shared-secret PORT=8787 node server/server.mjs
 ```
 
-Open `http://<host>:8787`. `TOKEN` is optional, but without it anyone who can reach the port can post. The page itself has no auth, so put it on your internal network or VPN. Colours are given out in the order Orcas first report. The order is kept in `~/.orca-mascots-instances.json` (or `STATE_FILE`); delete it to reset.
+Open `http://<host>:8787`. The token stops anyone else from posting to the server, but the page itself has no login, so keep it on your internal network or VPN.
 
-Or with Docker Compose, which keeps the colour order in a volume and restarts the server with the machine:
+Colours go out in the order devs first report, and are kept in a state file (`/data` in Docker, `~/.orca-mascots-instances.json` or `STATE_FILE` otherwise). Delete it to reset them.
 
-```sh
-echo TOKEN=some-shared-secret > .env
-docker compose up -d --build      # same command to update after a git pull
-```
+To see the page without any Orca, run `node server/demo.mjs [server-url]` (with `TOKEN` set if the server has one). It adds three fake devs that cycle through every state.
 
-To try the page without any Orca, run `node server/demo.mjs`. It adds three fake devs that cycle through every state.
+## 2. Join the office (each dev)
 
-The office's windows and lighting follow Québec City. The page works out the sun's height there for dawn, day, dusk and night, so the clock and light work even offline. The server fetches the current weather from [Open-Meteo](https://open-meteo.com) every 10 minutes, with no API key: clouds, rain, snow, fog and thunderstorms show in the windows and dim the room, and the ceiling lamps come on when it's dark enough. The city is `PLACE` in `server/server.mjs`. To preview other times or weather, add `?at=2026-12-12T23:30-05:00` and/or `?weather=73` (a WMO weather code) to the page URL.
-
-## Install the plugin (each dev)
+You need Orca 1.4.259 or later.
 
 ```sh
-orca plugin install <owner>/orca-mascots      # or a git URL, or this folder's path
+orca plugin install RosaliePerron/orca-mascots
 ```
 
-Orca prints what the plugin can access and a fingerprint. Re-run the same command with `--approve <fingerprint>`. Updating from a version without the token ranking asks for approval again, for the new `history:read` access.
+Orca shows what the plugin can access and a fingerprint. Run the same command again with `--approve <fingerprint>`.
 
-The token count is the sum of `totalTokens` over the sessions in Orca's Agent Session History that were active since local midnight, read every minute. Only that one number is sent, never a session's title or id. A session active today counts whole, its earlier days included; subagent transcripts are not counted, and what a token includes depends on the agent (Claude, Codex…). A dev on an older plugin or Orca shows `–`, ranked last. Then go to Orca **Settings → Orca Mascots** and set:
+Then open **Settings → Orca Mascots** in Orca:
 
 | Setting | |
 | --- | --- |
-| Dashboard server URL | e.g. `http://mascots.internal:8787` |
+| Dashboard server URL | e.g. `http://mascots.internal:8787`. Empty sends nothing. |
 | Server token | the server's `TOKEN` |
 | Your name on the dashboard | defaults to your OS user name |
-| Share agent titles | off by default: the page shows only the agent kind (`claude`, `codex`…). Turned on, it shows the workspace name and tab title, which often name the ticket or task you're on. |
+| Share agent titles | off by default: the page shows only the agent kind (`claude`, `codex`…). Turned on, it shows the workspace and tab title, which often name the ticket you're on. |
 
-## What crosses over from the mascot mod
+The status bar shows `Mascots: N` once it's reporting, `offline` if the server can't be reached or rejects the token, and `off` with no server URL. Your mascots appear on the page within about 20 seconds.
 
-Orca tells plugins less than Claude Code tells a mod, so some states are never triggered:
+### What leaves your machine
+
+Your dashboard name, a random id for your Orca, and one number: the tokens you've used today. For each agent: its kind (or its title, if you turn that on), whether it's working or waiting on you, how its last turn ended, and its subagents' state, keyed by opaque terminal and tool-call ids. Never prompts, code, file names, or session titles.
+
+## The office
+
+- **Leaderboard.** The header's legend maps each colour to its dev, ranked by tokens used today. Hover a chip for the exact count and that dev's agents. The count is the sum of `totalTokens` over the sessions in Orca's Agent Session History that were active since local midnight, read every minute. A session active today counts whole, earlier days included; subagent transcripts aren't counted. A dev on an older plugin or Orca shows `–` and ranks last.
+- **Desks.** Each agent gets a desk somewhere on the floor and keeps it while it's running.
+- **Windows.** The light follows the sun in Québec City, worked out on the page, so it works offline. The server fetches the weather from [Open-Meteo](https://open-meteo.com) (no API key) every 10 minutes: clouds, rain, snow, fog and thunderstorms show in the windows and dim the room, and the ceiling lamps come on when it's dark. Change `PLACE` in `server/server.mjs` for your city. To preview, add `?at=2026-12-12T23:30-05:00` and/or `?weather=73` (a WMO weather code) to the page URL.
+
+The mascot is the one from the [Claude mascot mod](https://github.com/RosaliePerron/Claude-mascot), drawn on a canvas. Orca tells plugins less than Claude Code tells a mod, so some of its states never trigger here:
 
 | Mod state | Here |
 | --- | --- |
@@ -59,6 +75,9 @@ Orca tells plugins less than Claude Code tells a mod, so some states are never t
 
 ```sh
 orca plugin validate . && orca plugin test .   # worker test + server test
-tsc -p .                                         # after `orca plugin types .`
-orca plugin dev load .                           # prints the --approve fingerprint
+node --test server/*.test.mjs                  # page and server tests
+orca plugin types . && tsc -p .                # type-check the worker
+orca plugin dev load .                         # prints the --approve fingerprint
 ```
+
+`server/public/critter.js` is a copy of the mascot mod's `hooks/critter.tsx`. Copy changes over from the mod rather than reworking them here.
