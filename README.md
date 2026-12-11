@@ -4,7 +4,7 @@ A shared office for your team's agents. Each dev installs the Orca plugin. It re
 
 - **Plugin** (this folder): an Orca `trusted-worker` with no panel. It follows agent status events and tool calls, and posts every agent's mood to the server (on each change, and every 20 s as a heartbeat). A status bar item shows `Mascots: N`, `offline` or `off`.
 - **Server** (`server/`): Node stdlib only, no install. It takes reports, assigns colours, and streams the state to the page over SSE.
-- **Page** (`server/public/`): one open-plan office that every Orca's agents share, each at a desk scattered somewhere on the floor (the same spot while it stays); each Orca's agents wear its colour, listed in the header. The mascot engine is a copy of the mascot mod's `hooks/critter.tsx` (same sprite, rules and animations), drawn on a canvas.
+- **Page** (`server/public/`): one open-plan office that every Orca's agents share, each at a desk scattered somewhere on the floor (the same spot while it stays); each Orca's agents wear its colour. The header's legend maps each colour to its dev, ranked by tokens used today (hover a chip for the exact count and its agents). The mascot engine is a copy of the mascot mod's `hooks/critter.tsx` (same sprite, rules and animations), drawn on a canvas.
 
 ## Run the server
 
@@ -24,7 +24,9 @@ The office's windows and lighting follow Québec City. The page works out the su
 orca plugin install <owner>/orca-mascots      # or a git URL, or this folder's path
 ```
 
-Orca prints what the plugin can access and a fingerprint. Re-run the same command with `--approve <fingerprint>`. Then go to Orca **Settings → Orca Mascots** and set:
+Orca prints what the plugin can access and a fingerprint. Re-run the same command with `--approve <fingerprint>`. Updating from a version without the token ranking asks for approval again, for the new `history:read` access.
+
+The token count is the sum of `totalTokens` over the sessions in Orca's Agent Session History that were active since local midnight, read every minute. Only that one number is sent, never a session's title or id. A session active today counts whole, its earlier days included; subagent transcripts are not counted, and what a token includes depends on the agent (Claude, Codex…). A dev on an older plugin or Orca shows `–`, ranked last. Then go to Orca **Settings → Orca Mascots** and set:
 
 | Setting | |
 | --- | --- |

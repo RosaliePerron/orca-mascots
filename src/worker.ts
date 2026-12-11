@@ -21,10 +21,13 @@ const PUSH_AFTER = 150 // ms; a burst of tool calls goes out as one report
 const HELPER_REACTS = 1600 // ms a finished subagent's mascot celebrates before it leaves (as in the mod)
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 const BAD_ENDS = new Set(['failure', 'cancellation', 'interruption'])
+const TOKENS_EVERY = 60_000 // listSessions scans session history, so slower than the heartbeat
 
 const agents = new Map<string, Agent>() // by terminal id
 let pushTimer: ReturnType<typeof setTimeout> | undefined
 let beat: ReturnType<typeof setInterval> | undefined
+let tokenBeat: ReturnType<typeof setInterval> | undefined
+let tokens: number | null = null // used today, from Orca's Agent Session History; null until read
 let shownStatus = ''
 
 const fresh = (label: string): Agent => ({ label, isWorking: false, activity: 'working', blip: null, seq: 0, helpers: {} })
@@ -81,6 +84,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const report = {
       instanceId,
       name: s.name,
+      tokens,
       agents: [...agents].map(([key, a]) => ({
         key,
         label: a.label,
@@ -141,6 +145,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     for (const key of agents.keys()) if (!seen.has(key)) agents.delete(key)
   }
+  // Only the sum leaves this computer, never a session's title or id.
+  // ponytail: a session active today counts whole, its earlier days too; the 200 newest only (Orca's cap)
+  const countTokens = async () => {
+    try {
+      const since = new Date().setHours(0, 0, 0, 0)
+      const { sessions } = await call('agent.listSessions', { limit: 200 })
+      tokens = sessions.reduce((n: number, x: any) => (x.updatedAt >= since ? n + x.totalTokens : n), 0)
+    } catch (e) {
+      orca.log(`tokens: ${(e as Error).message}`) // e.g. an Orca without host API 1.9: keeps the last count
+    }
+  }
+  const recount = () => countTokens().then(changed)
+
   const catchUp = () => reconcile().catch((e) => orca.log(`reconcile: ${e?.message ?? e}`)).then(changed)
 
   orca.events.on('agent.status.changed', (p) => {
@@ -185,10 +202,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   status('warning', 'Mascots', 'Connecting…')
   await catchUp()
   beat = setInterval(() => void catchUp(), HEARTBEAT)
+  void recount()
+  tokenBeat = setInterval(() => void recount(), TOKENS_EVERY)
 }
 
 export function deactivate() {
   clearInterval(beat)
+  clearInterval(tokenBeat)
+  tokens = null
   clearTimeout(pushTimer)
   agents.clear()
   shownStatus = ''

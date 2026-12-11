@@ -47,6 +47,8 @@ const mood = (m) => ({
   seq: Number.isSafeInteger(m?.seq) ? m.seq : 0,
 })
 const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : [])
+// Most tokens first; null (an older plugin, or history not approved) after every count, then by name.
+export const byTokens = (a, b) => (b.tokens ?? -1) - (a.tokens ?? -1) || a.name.localeCompare(b.name)
 
 // Reports come from other machines: rebuild them from known fields only, with every string capped.
 export function clean(r) {
@@ -54,6 +56,7 @@ export function clean(r) {
   return {
     id: r.instanceId,
     name: text(r.name, 40).trim() || 'dev',
+    tokens: Number.isSafeInteger(r.tokens) && r.tokens >= 0 ? r.tokens : null,
     agents: list(r.agents, 50)
       .map((a) => ({
         key: text(a?.key, 100),
@@ -72,7 +75,7 @@ const state = () =>
   JSON.stringify({
     place: PLACE,
     weather,
-    instances: [...instances.values()].sort((a, b) => a.name.localeCompare(b.name)).map(({ seenAt, ...i }) => i),
+    instances: [...instances.values()].sort(byTokens).map(({ seenAt, ...i }) => i),
   })
 
 async function refreshWeather() {

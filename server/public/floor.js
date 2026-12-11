@@ -6,6 +6,7 @@
 export const REACH_UP = 72
 export const REACH_DOWN = 26
 export const GAP = 10
+export const EDGE = 32 // px kept clear between a desk and the room's sides and bottom
 const TALL = REACH_UP + REACH_DOWN + GAP
 
 export const clear = (a, b, fw) => Math.abs(a.x - b.x) >= fw + GAP || Math.abs(a.feet - b.feet) >= TALL
@@ -23,13 +24,14 @@ const seeded = (seed) => () => {
 // than line up. When nothing fits, the floor grows a desk deeper until something does.
 export function findSpot(seed, others, { W, fw, top, bottom }) {
   const rnd = seeded(seed)
+  const edge = Math.max(0, Math.floor(Math.min(EDGE, (W - fw) / 2))) // a narrow room gives up its margin before a desk overflows
   for (let floor = bottom; ; floor += TALL) {
     let best = null
     let bestScore = -1
     for (let t = 0; t < 40 && !(best && t >= 12); t++) {
       const spot = {
-        x: Math.round(rnd() * Math.max(0, W - fw)),
-        feet: Math.round(top + rnd() * Math.max(0, floor - REACH_DOWN - 16 - top)),
+        x: Math.round(edge + rnd() * Math.max(0, W - fw - 2 * edge)),
+        feet: Math.round(top + rnd() * Math.max(0, floor - REACH_DOWN - EDGE - top)),
       }
       if (!others.every((o) => clear(o, spot, fw))) continue
       const score = Math.min(Infinity, ...others.map((o) => Math.max(Math.abs(o.x - spot.x) / fw, Math.abs(o.feet - spot.feet) / TALL)))
