@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orca Mascots</title>
+    <style>
+      :root {
+        --bg: #0c0e14;
+        --card: #141822;
+        --trim: #3a2f26;
+        --text: #e6e9f2;
+        --muted: #8b93a7;
+        --ok: #4ade80;
+        --down: #f87171;
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme='dark']) {
+          --bg: #eef1f6;
+          --card: #ffffff;
+          --trim: #6b4a2e;
+          --text: #161a24;
+          --muted: #5b6478;
+          --ok: #16a34a;
+          --down: #dc2626;
+        }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+      header, main { max-width: 1400px; margin: 0 auto; padding: 0 16px; }
+      header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 20px; padding-bottom: 12px; }
+      h1 { margin: 0; font-size: 20px; }
+      #live { font-size: 12px; color: var(--muted); }
+      #live::before { content: '● '; }
+      #live[data-state='live']::before { color: var(--ok); }
+      #live[data-state='down']::before { color: var(--down); }
+      #sky { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+      /* Who's in: one chip per Orca, in the colour its mascots wear. */
+      #legend { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+      .dev { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border-radius: 999px; background: var(--card); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .dev::before { content: ''; width: 12px; height: 12px; border-radius: 3px; background: var(--dev); }
+      .dev span { color: var(--muted); }
+      main { padding-bottom: 32px; }
+      /* The one office everyone's agents share. */
+      #room { position: relative; border: 4px solid var(--trim); border-radius: 10px; overflow: hidden; background: var(--card); }
+      canvas { display: block; cursor: pointer; image-rendering: pixelated; }
+      #empty { position: absolute; inset: auto 0 24px; margin: 0; text-align: center; color: #fff; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
+      /* Each agent's nameplate, on the floor in front of its desk. */
+      .tag { position: absolute; display: flex; justify-content: flex-end; gap: 4px; align-items: center; width: 240px; max-width: calc(100% - 8px); font: 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; pointer-events: none; }
+      .tag > span { padding: 2px 5px; border-radius: 4px; white-space: nowrap; }
+      .who { overflow: hidden; text-overflow: ellipsis; background: rgba(20, 16, 12, 0.66); border-left: 4px solid var(--dev); }
+      .state { flex-shrink: 0; background: #5b6478; }
+      .state[data-state='working'], .state[data-state='thinking'], .state[data-state='consulting'] { background: #2f7d4f; }
+      .state[data-state='needs-you'] { background: #b7791f; }
+      .state[data-state='asleep'] { background: #3d4a6b; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Orca Mascots</h1>
+      <span id="live" data-state="down">connecting…</span>
+      <span id="sky"></span>
+      <div id="legend"></div>
+    </header>
+    <main>
+      <div id="room">
+        <canvas id="office" role="img" aria-label="The office: every connected Orca's agents at their desks"></canvas>
+        <p id="empty">The office is empty. Install the Orca Mascots plugin and set its server URL to this page's address.</p>
+      </div>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,54 @@
+{
+  "manifestVersion": 2,
+  "id": "orca-mascots",
+  "name": "Orca Mascots",
+  "version": "0.1.0",
+  "description": "Sends your agents' state to a shared Orca Mascots dashboard, where each one is an animated orca in your colour.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "settings": [
+      {
+        "key": "serverUrl",
+        "type": "string",
+        "title": "Dashboard server URL",
+        "description": "The Orca Mascots server, e.g. http://mascots.internal:8787. Empty sends nothing.",
+        "default": ""
+      },
+      {
+        "key": "token",
+        "type": "string",
+        "title": "Server token",
+        "description": "The TOKEN the server was started with, if any.",
+        "default": ""
+      },
+      {
+        "key": "name",
+        "type": "string",
+        "title": "Your name on the dashboard",
+        "description": "Empty uses your OS user name.",
+        "default": ""
+      },
+      {
+        "key": "shareTitles",
+        "type": "boolean",
+        "title": "Share agent titles",
+        "description": "Show each agent's workspace and tab title under its mascot. Off: only the agent kind (claude, codex...).",
+        "default": false
+      }
+    ],
+    "events": [{ "on": "agent.status.changed" }],
+    "hooks": [{ "event": "agent.tool.before" }, { "event": "agent.tool.after" }],
+    "statusBarItems": [{ "id": "mascots", "text": "Mascots", "icon": "bot", "tooltip": "Orca Mascots" }]
+  },
+  "capabilities": [
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ]
+}
