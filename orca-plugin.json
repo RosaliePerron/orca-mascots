@@ -1,6 +1,6 @@
 {
   "manifestVersion": 2,
-  "id": "orca-mascots",
+  "id": "mascots",
   "name": "Orca Mascots",
   "version": "0.1.0",
   "description": "Sends your agents' state to a shared Orca Mascots dashboard, where each one is an animated orca in your colour.",
