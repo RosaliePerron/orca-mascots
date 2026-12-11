@@ -3,7 +3,7 @@
 // the mod's band above the prompt (register.tsx) seen from the side: the agent's mascot on the right,
 // its subagents' mascots beside it toward the middle.
 import { ROWS, TICK, draw, hits, initial, modeOf, poke, receive, sprite, step } from './critter.js'
-import { findSpot, REACH_DOWN } from './floor.js'
+import { EDGE, findSpot, REACH_DOWN } from './floor.js'
 import { LABELS, lighting, sunElevation } from './sky.js'
 
 const PW = 4 // CSS px per sim pixel across, and PH down: a sim pixel is a quarter of a terminal
@@ -113,6 +113,7 @@ const crewRoom = (columns, count) => {
 
 const el = (tag, cls) => Object.assign(document.createElement(tag), cls ? { className: cls } : {})
 const any = (list) => list[Math.floor(Math.random() * list.length)]
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 const hash = (s) => [...s].reduce((h, c) => Math.imul(h ^ c.codePointAt(0), 16777619), 2166136261) >>> 0
 
 function mascot(props) {
@@ -149,16 +150,19 @@ function apply(list) {
     ids.add(inst.id)
     let dev = devs.get(inst.id)
     if (!dev) {
-      dev = { chip: el('span', 'dev'), name: document.createTextNode(''), count: el('span') }
-      dev.chip.append(dev.name, dev.count)
+      dev = { chip: el('li', 'dev'), rank: el('span', 'rank'), name: document.createTextNode(''), tokens: el('b'), count: el('span') }
+      dev.chip.append(dev.rank, dev.name, dev.tokens, dev.count)
       devs.set(inst.id, dev)
     }
-    legend.append(dev.chip) // keeps the server's order (by name)
+    legend.append(dev.chip) // keeps the server's order: most tokens first
     dev.leaveAt = null
     dev.color = inst.color
     dev.chip.style.setProperty('--dev', inst.color)
+    dev.rank.textContent = `${ids.size}.`
     dev.name.textContent = inst.name
-    dev.count.textContent = String(inst.agents.length)
+    dev.tokens.textContent = inst.tokens == null ? '–' : compact.format(inst.tokens)
+    dev.count.textContent = `· ${inst.agents.length}`
+    dev.chip.title = `${inst.name}: ${inst.tokens == null ? 'tokens unknown (older plugin, or history access not approved)' : `${inst.tokens.toLocaleString('en')} tokens today`}, ${inst.agents.length} agent${inst.agents.length === 1 ? '' : 's'}`
 
     const keys = new Set()
     for (const a of inst.agents) {
@@ -561,7 +565,7 @@ function tick() {
     d.pos = findSpot(d.decor, placed, { W, fw, top: FIRST, bottom: tall })
     placed.push(d.pos)
   }
-  const H = Math.max(tall, ...placed.map((p) => p.feet + REACH_DOWN + 16))
+  const H = Math.max(tall, ...placed.map((p) => p.feet + REACH_DOWN + EDGE))
 
   for (const d of agents.values()) {
     d.inset = fw - cols * 2 * PW
