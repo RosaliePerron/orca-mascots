@@ -1,4 +1,4 @@
-// Where desks go on the office floor: scattered, never overlapping; and which room an agent goes to.
+// Where desks go on the office floor: a pod per dev, never overlapping; and which room an agent goes to.
 // DOM-free, so server/floor.test.mjs can check it and the server can share it.
 
 // An agent that hasn't worked for CHILL_AFTER takes a break in the chill room; one that has worked
@@ -12,58 +12,55 @@ export const roomFor = (a, now) =>
     : a.activity !== 'waiting' && now - a.busySince >= WAR_AFTER ? 'war' : null
 
 // A desk takes a box: its patch of floor across (fw), and from REACH_UP above its mascot's feet (the
-// monitor, the mascot's hops) to REACH_DOWN below them (its nameplate). Boxes keep GAP between them.
+// monitor, the mascot's hops) to REACH_DOWN below them (its nameplate).
 export const REACH_UP = 72
 export const REACH_DOWN = 26
 export const GAP = 10
-export const EDGE = 32 // px kept clear between a desk and the room's sides and bottom
-const TALL = REACH_UP + REACH_DOWN + GAP
+export const EDGE = 32 // px kept clear between a pod and the room's sides and bottom
 
-export const clear = (a, b, fw) => Math.abs(a.x - b.x) >= fw + GAP || Math.abs(a.feet - b.feet) >= TALL
+// A dev's desks huddle in a pod: rows STEP_Y apart front to back, desks STEP_X apart across, every
+// other row half a desk aside, under a LABEL-high strip for the dev's name. Pods keep POD_GAP between
+// them, so each dev's agents read as one group.
+export const STEP_X = 280
+export const STEP_Y = 96
+export const LABEL = 26
+export const POD_GAP = 64
 
-// A seeded random number generator (mulberry32): the same agent gets the same spot.
-const seeded = (seed) => () => {
-  seed = (seed + 0x6d2b79f5) | 0
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+// A pod of `cols` desks across for `n` desks: its rows, and its size.
+export function podShape(n, cols, fw) {
+  const rows = Math.max(1, Math.ceil(n / cols))
+  return { cols, rows, w: (cols - 1) * STEP_X + (rows > 1 ? STEP_X / 2 : 0) + fw, h: LABEL + REACH_UP + (rows - 1) * STEP_Y + REACH_DOWN }
 }
 
-// The floor as cells a desk each: `cols` across W, `rows` of feet from `top` to what fits above
-// `bottom`. A cell is at least a desk's box and its gap, so a desk anywhere in one is clear of the
-// desks in the others: the floor takes exactly cols * rows desks.
-export function grid({ W, fw, top, bottom }) {
-  const edge = Math.max(0, Math.floor(Math.min(EDGE, (W - fw) / 2))) // a narrow room gives up its margin before a desk overflows
-  const cols = Math.max(1, Math.floor((W - 2 * edge + GAP) / (fw + GAP)))
-  const span = Math.max(0, bottom - REACH_DOWN - EDGE - top) // where feet can go
-  const rows = Math.max(1, Math.floor((span + TALL) / TALL))
-  return { edge, cols, rows, cw: (W - 2 * edge + GAP) / cols, rh: (span + TALL) / rows }
+// Desk i of a pod, where its mascot's feet go.
+export function slot(pod, i) {
+  const row = Math.floor(i / pod.cols)
+  return { x: pod.x + (i % pod.cols) * STEP_X + (row % 2) * (STEP_X / 2), feet: pod.top + LABEL + REACH_UP + row * STEP_Y }
 }
 
-// A spot clear of every other desk, with feet between `top` and what fits above `bottom`: of the free
-// cells, the one farthest from the others (best-candidate sampling), somewhere in it, so a few desks
-// spread out over the floor. When every cell is taken, the floor grows a desk deeper until one is free.
-export function findSpot(seed, others, { W, fw, top, bottom }) {
-  const rnd = seeded(seed)
-  for (let floor = bottom; ; floor += TALL) {
-    const { edge, cols, rows, cw, rh } = grid({ W, fw, top, bottom: floor })
-    const cells = [...Array(cols * rows).keys()]
-    for (let i = cells.length - 1; i > 0; i--) {
-      const j = Math.floor(rnd() * (i + 1))
-      ;[cells[i], cells[j]] = [cells[j], cells[i]] // a seeded shuffle: ties go to a random cell
-    }
-    let best = null
-    let bestScore = -1
-    for (const k of cells) {
-      // 1px less play than the cell has, so rounding never brings two desks closer than GAP
-      const spot = {
-        x: Math.round(edge + (k % cols) * cw + rnd() * Math.max(0, cw - fw - GAP - 1)),
-        feet: Math.round(top + Math.floor(k / cols) * rh + rnd() * Math.max(0, rh - TALL - 1)),
+// The pods, for teams of `sizes` desks in that order, laid in shelves left to right from `top` down a
+// floor W wide. Every pod gets the same width in desks (up to its own count): the one that leaves the
+// shortest floor. `bottom` is where the lowest pod ends.
+export function packPods(sizes, { W, fw, top }) {
+  let best = null
+  for (let c = 1; c <= 6; c++) {
+    const shapes = sizes.map((n) => podShape(n, Math.max(1, Math.min(c, n)), fw))
+    if (c > 1 && shapes.some((s) => s.w > W - 2 * EDGE)) break // wider than the floor
+    let x = EDGE
+    let y = top
+    let shelf = 0
+    const pods = shapes.map((s) => {
+      if (x > EDGE && x + s.w > W - EDGE) {
+        x = EDGE
+        y += shelf + POD_GAP
+        shelf = 0
       }
-      if (!others.every((o) => clear(o, spot, fw))) continue
-      const score = Math.min(Infinity, ...others.map((o) => Math.max(Math.abs(o.x - spot.x) / fw, Math.abs(o.feet - spot.feet) / TALL)))
-      if (score > bestScore) [best, bestScore] = [spot, score]
-    }
-    if (best) return best
+      const pod = { ...s, x, top: y }
+      x += s.w + POD_GAP
+      shelf = Math.max(shelf, s.h)
+      return pod
+    })
+    if (!best || y + shelf < best.bottom) best = { pods, bottom: y + shelf }
   }
+  return best
 }

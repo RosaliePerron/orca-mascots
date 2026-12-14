@@ -1,37 +1,46 @@
 // node --test server/
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clear, EDGE, findSpot, grid, REACH_DOWN, REACH_UP } from './public/floor.js'
+import { EDGE, packPods, POD_GAP, REACH_DOWN, REACH_UP, slot, STEP_X, STEP_Y } from './public/floor.js'
 
-test('desks never overlap, at any width, however many there are', () => {
-  for (const W of [1240, 900, 700, 358]) {
+const apart = (a, b) => a.x + a.w + POD_GAP <= b.x || b.x + b.w + POD_GAP <= a.x || a.top + a.h + POD_GAP <= b.top || b.top + b.h + POD_GAP <= a.top
+
+test('pods keep a gap between them and stay on the floor, at any width', () => {
+  for (const W of [2400, 1566, 900, 400]) {
     const fw = Math.min(368, W)
-    const placed = []
-    for (let i = 0; i < 30; i++) {
-      const spot = findSpot((i * 2654435761) >>> 0, placed, { W, fw, top: 190, bottom: 560 })
-      const edge = Math.floor(Math.min(EDGE, (W - fw) / 2))
-      assert.ok(spot.x >= edge && spot.x + fw <= W - edge, `desk ${i} within ${edge}px of a side at width ${W}`)
-      assert.ok(spot.feet - REACH_UP >= 190 - REACH_UP, `desk ${i} into the wall`)
-      for (const [j, o] of placed.entries()) {
-        const boxesApart = o.x + fw <= spot.x || spot.x + fw <= o.x || o.feet + REACH_DOWN <= spot.feet - REACH_UP || spot.feet + REACH_DOWN <= o.feet - REACH_UP
-        assert.ok(boxesApart && clear(o, spot, fw), `desks ${j} and ${i} overlap at width ${W}`)
-      }
-      placed.push(spot)
+    for (const sizes of [[1], [3, 1, 2], [11, 11, 11, 11], [12, 1, 6, 2, 9]]) {
+      const { pods, bottom } = packPods(sizes, { W, fw, top: 94 })
+      pods.forEach((p, i) => {
+        assert.ok(p.x >= EDGE && (p.x + p.w <= W - EDGE || p.cols === 1), `pod ${i} within the sides at width ${W}`)
+        assert.ok(p.top >= 94 && p.top + p.h <= bottom, `pod ${i} between the top and the bottom`)
+        for (const [j, q] of pods.entries()) if (j < i) assert.ok(apart(p, q), `pods ${j} and ${i} too close at width ${W}`)
+      })
     }
   }
 })
 
-test('the same agent lands on the same spot', () => {
-  const opts = { W: 1240, fw: 368, top: 190, bottom: 560 }
-  assert.deepEqual(findSpot(42, [], opts), findSpot(42, [], opts))
+test("a pod has a desk for each of its dev's agents, all inside it and none on another", () => {
+  for (const n of [1, 2, 3, 7, 11]) {
+    const { pods } = packPods([n], { W: 1566, fw: 368, top: 94 })
+    const p = pods[0]
+    const desks = Array.from({ length: n }, (_, i) => slot(p, i))
+    for (const [i, d] of desks.entries()) {
+      assert.ok(d.x >= p.x && d.x + 368 <= p.x + p.w, `desk ${i} of ${n} inside its pod across`)
+      assert.ok(d.feet - REACH_UP >= p.top && d.feet + REACH_DOWN <= p.top + p.h, `desk ${i} of ${n} inside its pod front to back`)
+      for (const [j, e] of desks.entries()) {
+        if (j < i) assert.ok(Math.abs(d.feet - e.feet) >= STEP_Y || Math.abs(d.x - e.x) >= STEP_X, `desks ${j} and ${i} of ${n} on each other`)
+      }
+    }
+  }
 })
 
-test('the floor takes as many desks as its grid has cells before it grows', () => {
-  for (const [W, bottom] of [[1566, 996], [810, 636], [358, 400]]) {
-    const opts = { W, fw: Math.min(368, W), top: 190, bottom }
-    const { cols, rows } = grid(opts)
-    const placed = []
-    for (let i = 0; i < cols * rows; i++) placed.push(findSpot((i * 2654435761) >>> 0, placed, opts))
-    assert.ok(placed.every((p) => p.feet + REACH_DOWN + EDGE <= bottom), `${cols * rows} desks fit at width ${W}`)
+test("a dev's desks are next to each other: each one a step from another", () => {
+  const { pods } = packPods([10, 10, 10, 10], { W: 1566, fw: 368, top: 94 })
+  for (const p of pods) {
+    const desks = Array.from({ length: 10 }, (_, i) => slot(p, i))
+    for (const d of desks) {
+      const near = Math.min(...desks.filter((e) => e !== d).map((e) => Math.max(Math.abs(d.x - e.x) / STEP_X, Math.abs(d.feet - e.feet) / STEP_Y)))
+      assert.ok(near <= 1, `a desk ${near} steps from its nearest teammate`)
+    }
   }
 })
