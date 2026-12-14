@@ -32,6 +32,12 @@ export const LABELS = {
   97: 'heavy thunderstorm', 99: 'thunderstorm, hail',
 }
 
+// The office's seasonal skin on a day in its city (month 1-12, day 1-31): the holidays from
+// December 1 to Epiphany, then each season from about its equinox or solstice.
+// ponytail: northern hemisphere only; a PLACE south of the equator would want the seasons flipped
+const SEASONS = [[107, 'holidays'], [320, 'winter'], [621, 'spring'], [922, 'summer'], [1201, 'autumn'], [Infinity, 'holidays']]
+export const skinOf = (month, day) => SEASONS.find(([until]) => month * 100 + day < until)[1]
+
 const clamp01 = (n) => Math.min(1, Math.max(0, n))
 
 // How the room is lit: daylight 0 (night) to 1, dimmed by cloud and what's falling; `glow` is how
