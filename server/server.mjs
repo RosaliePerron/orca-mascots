@@ -1,7 +1,7 @@
 // Orca Mascots server: Orca plugins POST their agents' moods, dashboards follow them over SSE.
 // Node stdlib only:  PORT=8787 TOKEN=secret node server/server.mjs
 import { timingSafeEqual } from 'node:crypto'
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -20,6 +20,7 @@ const PUBLIC = {
   '/app.js': ['app.js', 'text/javascript'],
   '/sky.js': ['sky.js', 'text/javascript'],
   '/floor.js': ['floor.js', 'text/javascript'],
+  '/legacy.js': ['legacy.js', 'text/javascript'], // built by the Dockerfile, see legacy/entry.js; absent otherwise
 }
 // Where the office is: its windows show this city's time of day and weather.
 const PLACE = { name: 'Québec', lat: 46.8139, lon: -71.208, tz: 'America/Toronto' }
@@ -39,7 +40,8 @@ let weather = null // Open-Meteo's latest; the page lights the room by the sun a
 let sentState = ''
 
 // Golden-angle hues: every instance gets a colour far from the ones before it, without a palette to run out of.
-export const colorOf = (index) => `hsl(${Math.round((20 + index * 137.508) % 360)} 80% 62%)`
+// Commas, not spaces: Chrome before 65 (TVs) drops `hsl(158 80% 62%)` and draws every dev the same.
+export const colorOf = (index) => `hsl(${Math.round((20 + index * 137.508) % 360)}, 80%, 62%)`
 
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '')
 const mood = (m) => ({
@@ -185,8 +187,9 @@ const server = createServer((req, res) => {
   if (req.method === 'POST' && path === '/api/report') return void report(req, res).catch(() => res.destroy())
   if (req.method === 'GET' && path === '/api/stream') return stream(req, res)
   const file = req.method === 'GET' && PUBLIC[path]
-  if (!file) return res.writeHead(404).end()
-  res.writeHead(200, { 'content-type': file[1] }).end(readFileSync(new URL(`./public/${file[0]}`, import.meta.url)))
+  const at = file && new URL(`./public/${file[0]}`, import.meta.url)
+  if (!at || !existsSync(at)) return res.writeHead(404).end()
+  res.writeHead(200, { 'content-type': file[1] }).end(readFileSync(at))
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
