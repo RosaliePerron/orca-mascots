@@ -11,16 +11,18 @@ import { fileURLToPath } from 'node:url'
 const POLL = 3000 // ms; each `orca` call takes about half a second
 const HEARTBEAT = 20_000 // as the plugin: the server forgets an instance after 3 missed beats
 
-// Orca lists an agent until its pane closes, even in a worktree greyed out in its sidebar (`inactive`)
-// or left open for days. The office shows the open worktrees used within the window, idle agents
-// included, and any agent working or waiting on you.
+// Orca lists an agent after its terminal closes, and in worktrees greyed out in its sidebar (`inactive`)
+// or left open for days. The office shows agents in live terminals (pane key `tabId:leafId`) of the
+// open worktrees used within the window, idle ones included, and any agent working or waiting on you.
+export const livePanes = (terminals) => new Set(terminals.filter((t) => t.connected).map((t) => `${t.tabId}:${t.leafId}`))
 export const shownWorktrees = (worktrees, now, windowMs) =>
   new Set(
     worktrees
       .filter((w) => w.status !== 'inactive' && now - (w.lastActivityAt ?? 0) < windowMs)
       .map((w) => w.worktreeId),
   )
-export const isShown = (row, shown) => row.state !== 'done' || shown.has(row.worktreeId)
+export const isShown = (row, shown, live) =>
+  (row.kind !== 'terminal' || live.has(row.paneKey)) && (row.state !== 'done' || shown.has(row.worktreeId))
 
 const fresh = (label) => ({ label, isWorking: false, activity: 'working', blip: null, seq: 0, helpers: {} })
 
@@ -107,12 +109,14 @@ async function main() {
 
   const tick = async () => {
     try {
-      const [{ agents: all }, { worktrees }] = await Promise.all([
+      const [{ agents: all }, { worktrees }, { terminals }] = await Promise.all([
         orcaJson(orca, ['agent', 'list']),
         orcaJson(orca, ['worktree', 'ps', '--limit', '1000']),
+        orcaJson(orca, ['terminal', 'list', '--limit', '1000']),
       ])
       const shown = shownWorktrees(worktrees, Date.now(), windowMs)
-      const rows = all.filter((r) => isShown(r, shown))
+      const live = livePanes(terminals)
+      const rows = all.filter((r) => isShown(r, shown, live))
       const changed = reconcile(agents, rows, shareTitles, !first)
       first = false
       if (!changed && Date.now() - sentAt < HEARTBEAT) return

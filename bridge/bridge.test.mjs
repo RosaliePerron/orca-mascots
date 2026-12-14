@@ -1,7 +1,7 @@
 // node --test bridge/*.test.mjs
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isShown, reconcile, shownWorktrees, toReport } from './bridge.mjs'
+import { isShown, livePanes, reconcile, shownWorktrees, toReport } from './bridge.mjs'
 
 const row = (paneKey, state, extra = {}) => ({ paneKey, state, agent: 'claude', workspace: 'main', title: 'fix login', ...extra })
 
@@ -53,11 +53,25 @@ test('idle agents show from open worktrees used within the window; greyed-out or
     window,
   )
   assert.deepEqual([...shown], ['open-recent'])
-  assert.equal(isShown(row('p', 'done', { worktreeId: 'open-recent' }), shown), true)
-  assert.equal(isShown(row('p', 'done', { worktreeId: 'open-stale' }), shown), false)
-  assert.equal(isShown(row('p', 'done', { worktreeId: 'greyed' }), shown), false)
-  assert.equal(isShown(row('p', 'working', { worktreeId: 'greyed' }), shown), true)
-  assert.equal(isShown(row('p', 'blocked', { worktreeId: 'open-stale' }), shown), true)
+  const live = new Set(['p'])
+  assert.equal(isShown(row('p', 'done', { worktreeId: 'open-recent' }), shown, live), true)
+  assert.equal(isShown(row('p', 'done', { worktreeId: 'open-stale' }), shown, live), false)
+  assert.equal(isShown(row('p', 'done', { worktreeId: 'greyed' }), shown, live), false)
+  assert.equal(isShown(row('p', 'working', { worktreeId: 'greyed' }), shown, live), true)
+  assert.equal(isShown(row('p', 'blocked', { worktreeId: 'open-stale' }), shown, live), true)
+})
+
+test('an agent whose terminal closed leaves, even in an open worktree; chats have no terminal to check', () => {
+  const live = livePanes([
+    { tabId: 't1', leafId: 'l1', connected: true },
+    { tabId: 't2', leafId: 'l2', connected: false },
+  ])
+  assert.deepEqual([...live], ['t1:l1'])
+  const shown = new Set(['wt'])
+  assert.equal(isShown(row('t1:l1', 'done', { kind: 'terminal', worktreeId: 'wt' }), shown, live), true)
+  assert.equal(isShown(row('t2:l2', 'done', { kind: 'terminal', worktreeId: 'wt' }), shown, live), false)
+  assert.equal(isShown(row('old:pane', 'working', { kind: 'terminal', worktreeId: 'wt' }), shown, live), false)
+  assert.equal(isShown(row('structured-x', 'done', { kind: 'chat', worktreeId: 'wt' }), shown, live), true)
 })
 
 test('the report has the plugin shape, without tokens or subagents', () => {
