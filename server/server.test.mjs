@@ -1,7 +1,21 @@
 // node --test server/
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { byTokens, clean, colorOf } from './server.mjs'
+import { byTokens, clean, colorOf, mergeByName } from './server.mjs'
+
+test("a dev's Orcas show as one dev: first-seen id and colour, every agent, tokens added up", () => {
+  const plugin = { id: 'win', name: 'Ana', color: 'c0', tokens: 500, agents: [] }
+  const bridge = { id: 'wsl', name: 'Ana', color: 'c2', tokens: null, agents: [{ key: 'p1' }, { key: 'p2' }] }
+  const laptop = { id: 'lap', name: 'Ana', color: 'c3', tokens: 20, agents: [{ key: 't1' }] }
+  const bo = { id: 'bo', name: 'Bo', color: 'c1', tokens: null, agents: [{ key: 't9' }] }
+  assert.deepEqual(mergeByName([plugin, bo, bridge, laptop]), [
+    { id: 'win', name: 'Ana', color: 'c0', tokens: 520, agents: [{ key: 'p1' }, { key: 'p2' }, { key: 't1' }] },
+    bo,
+  ])
+  assert.equal(mergeByName([bridge, plugin])[0].tokens, 500)
+  assert.equal(mergeByName([bridge, { ...bridge, id: 'x' }])[0].tokens, null)
+  assert.deepEqual(plugin.agents, [])
+})
 
 test('reports are rebuilt from known fields only', () => {
   assert.equal(clean({ instanceId: '../etc', agents: [] }), null)

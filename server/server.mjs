@@ -71,11 +71,31 @@ export function clean(r) {
   }
 }
 
+// One dev, one chip: a dev reporting from several Orcas (the plugin on Windows and the bridge in WSL,
+// or two machines) shows once, with the first-seen instance's id and colour, every agent and the
+// tokens added up. `list` comes in first-seen order.
+// ponytail: agent keys are Orca terminal and pane ids, unique enough across one dev's Orcas
+export function mergeByName(list) {
+  const devs = new Map()
+  for (const i of list) {
+    const dev = devs.get(i.name)
+    if (!dev) {
+      devs.set(i.name, { ...i, agents: [...i.agents] })
+      continue
+    }
+    dev.agents.push(...i.agents)
+    if (i.tokens !== null) dev.tokens = (dev.tokens ?? 0) + i.tokens
+  }
+  return [...devs.values()]
+}
+
 const state = () =>
   JSON.stringify({
     place: PLACE,
     weather,
-    instances: [...instances.values()].sort(byTokens).map(({ seenAt, ...i }) => i),
+    instances: mergeByName([...instances.values()].sort((a, b) => seen.indexOf(a.id) - seen.indexOf(b.id)))
+      .sort(byTokens)
+      .map(({ seenAt, ...i }) => i),
   })
 
 async function refreshWeather() {
