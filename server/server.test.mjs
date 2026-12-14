@@ -2,19 +2,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { roomFor } from './public/floor.js'
-import { byTokens, clean, colorOf, mergeByName, stamp } from './server.mjs'
+import { byUsage, clean, colorOf, mergeByName, stamp } from './server.mjs'
 
-test("a dev's Orcas show as one dev: first-seen id and colour, every agent, tokens added up", () => {
-  const plugin = { id: 'win', name: 'Ana', color: 'c0', tokens: 500, agents: [] }
-  const bridge = { id: 'wsl', name: 'Ana', color: 'c2', tokens: null, agents: [{ key: 'p1' }, { key: 'p2' }] }
-  const laptop = { id: 'lap', name: 'Ana', color: 'c3', tokens: 20, agents: [{ key: 't1' }] }
-  const bo = { id: 'bo', name: 'Bo', color: 'c1', tokens: null, agents: [{ key: 't9' }] }
+test("a dev's Orcas show as one dev: first-seen id and colour, every agent, the highest usage", () => {
+  const plugin = { id: 'win', name: 'Ana', color: 'c0', session: 21, weekly: null, agents: [] }
+  const bridge = { id: 'wsl', name: 'Ana', color: 'c2', session: null, weekly: null, agents: [{ key: 'p1' }, { key: 'p2' }] }
+  const laptop = { id: 'lap', name: 'Ana', color: 'c3', session: 20, weekly: 3, agents: [{ key: 't1' }] }
+  const bo = { id: 'bo', name: 'Bo', color: 'c1', session: null, weekly: null, agents: [{ key: 't9' }] }
   assert.deepEqual(mergeByName([plugin, bo, bridge, laptop]), [
-    { id: 'win', name: 'Ana', color: 'c0', tokens: 520, agents: [{ key: 'p1' }, { key: 'p2' }, { key: 't1' }] },
+    { id: 'win', name: 'Ana', color: 'c0', session: 21, weekly: 3, agents: [{ key: 'p1' }, { key: 'p2' }, { key: 't1' }] },
     bo,
   ])
-  assert.equal(mergeByName([bridge, plugin])[0].tokens, 500)
-  assert.equal(mergeByName([bridge, { ...bridge, id: 'x' }])[0].tokens, null)
+  assert.equal(mergeByName([bridge, plugin])[0].session, 21)
+  assert.equal(mergeByName([bridge, { ...bridge, id: 'x' }])[0].session, null)
   assert.deepEqual(plugin.agents, [])
 })
 
@@ -53,7 +53,8 @@ test('reports are rebuilt from known fields only', () => {
   assert.deepEqual(r, {
     id: 'abc-1',
     name: 'x'.repeat(40),
-    tokens: null,
+    session: null,
+    weekly: null,
     agents: [{
       key: 't1', label: '<b>hi</b>', isWorking: false, activity: 'working', blip: 'happy', seq: 3,
       helpers: [{ id: 'h', isDone: true, activity: 'working', blip: null, seq: 0 }],
@@ -61,16 +62,16 @@ test('reports are rebuilt from known fields only', () => {
   })
 })
 
-test('devs rank by tokens, most first; unknown counts last', () => {
-  const tokensOf = (tokens) => clean({ instanceId: 'a', tokens }).tokens
-  assert.deepEqual([1234, 0, -5, 1.5, '9', 2 ** 60].map(tokensOf), [1234, 0, null, null, null, null])
+test('devs rank by session usage, most first; unknown last', () => {
+  const sessionOf = (session) => clean({ instanceId: 'a', session }).session
+  assert.deepEqual([42, 0, -5, 21.6, 140, '9', NaN, null].map(sessionOf), [42, 0, 0, 22, 100, null, null, null])
   const devs = [
-    { name: 'cy', tokens: null },
-    { name: 'bo', tokens: 10 },
-    { name: 'al', tokens: 0 },
-    { name: 'ana', tokens: 10 },
+    { name: 'cy', session: null },
+    { name: 'bo', session: 10 },
+    { name: 'al', session: 0 },
+    { name: 'ana', session: 10 },
   ]
-  assert.deepEqual(devs.sort(byTokens).map((d) => d.name), ['ana', 'bo', 'al', 'cy'])
+  assert.deepEqual(devs.sort(byUsage).map((d) => d.name), ['ana', 'bo', 'al', 'cy'])
 })
 
 test('the first instances get distinct colours', () => {

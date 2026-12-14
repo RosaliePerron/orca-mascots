@@ -1,12 +1,15 @@
 // Follows this Orca's agents and sends each one's mood to the Orca Mascots server, which draws them.
 // The mood is the Claude mascot mod's (mascot/types): an activity, a short reaction (blip) whose seq
 // bump tells the mascot it just happened, and whether a turn is running. Subagents are helpers.
+// @ts-ignore no Node typings here, but the plugin host is Node
+import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 
 type Activity = 'working' | 'waiting'
 type Blip = 'happy' | 'oops'
 type State = 'working' | 'blocked' | 'waiting' | 'done'
 type Helper = { activity: Activity; blip: Blip | null; seq: number; isDone: boolean }
+type Usage = { session: number | null; weekly: number | null }
 type Agent = {
   label: string
   isWorking: boolean
@@ -21,17 +24,23 @@ const PUSH_AFTER = 150 // ms; a burst of tool calls goes out as one report
 const HELPER_REACTS = 1600 // ms a finished subagent's mascot celebrates before it leaves (as in the mod)
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 const BAD_ENDS = new Set(['failure', 'cancellation', 'interruption'])
-const TOKENS_EVERY = 60_000 // listSessions scans session history, so slower than the heartbeat
+const USAGE_EVERY = 60_000 // the `orca` CLI takes about half a second, so slower than the heartbeat
 const CHAT_IDLE = 30 * 60_000 // Orca lists every chat a workspace ever had; idle longer than this, it leaves (as the bridge)
 
 const agents = new Map<string, Agent>() // by terminal id, or `chat:<session id>` for Orca's native chats
 let pushTimer: ReturnType<typeof setTimeout> | undefined
 let beat: ReturnType<typeof setInterval> | undefined
-let tokenBeat: ReturnType<typeof setInterval> | undefined
-let tokens: number | null = null // used today, from Orca's Agent Session History; null until read
+let usageBeat: ReturnType<typeof setInterval> | undefined
+let usage: Usage = { session: null, weekly: null } // null until read
 let shownStatus = ''
 
 const fresh = (label: string): Agent => ({ label, isWorking: false, activity: 'working', blip: null, seq: 0, helpers: {} })
+
+// The Claude plan's usage, as Orca shows it: % of the 5-hour session and of the week. Only these two
+// numbers leave this computer, never the account's email, plan or spend that come with them.
+// ponytail: Claude only; Codex and the others have their own rateLimits entries, add them if the team uses them
+const pct = (w: any) => (Number.isFinite(w?.usedPercent) ? Math.round(w.usedPercent) : null)
+export const usageOf = (rateLimits: any): Usage => ({ session: pct(rateLimits?.claude?.session), weekly: pct(rateLimits?.claude?.weekly) })
 
 // Orca's native chats have no terminal: they go by their agent session instead.
 export const keyOf = (a: { terminalId?: string | null; sessionId?: string | null }) =>
@@ -94,7 +103,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const report = {
       instanceId,
       name: s.name,
-      tokens,
+      ...usage,
       agents: [...agents].map(([key, a]) => ({
         key,
         label: a.label,
@@ -161,18 +170,23 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     for (const key of agents.keys()) if (!seen.has(key)) agents.delete(key)
   }
-  // Only the sum leaves this computer, never a session's title or id.
-  // ponytail: a session active today counts whole, its earlier days too; the 200 newest only (Orca's cap)
-  const countTokens = async () => {
-    try {
-      const since = new Date().setHours(0, 0, 0, 0)
-      const { sessions } = await call('agent.listSessions', { limit: 200 })
-      tokens = sessions.reduce((n: number, x: any) => (x.updatedAt >= since ? n + x.totalTokens : n), 0)
-    } catch (e) {
-      orca.log(`tokens: ${(e as Error).message}`) // e.g. an Orca without host API 1.9: keeps the last count
-    }
-  }
-  const recount = () => countTokens().then(changed)
+  // No host method gives the usage Orca shows in its accounts menu: ask its CLI, which needs `orca` on PATH.
+  // ponytail: on Windows `orca` is a .cmd that execFile won't run without a shell; usage stays null there
+  // The plugin host is a forked Node: a CLI child that inherited its IPC channel's fd variable would abort.
+  const { NODE_CHANNEL_FD, NODE_CHANNEL_SERIALIZATION_MODE, ...env } = (globalThis as any).process.env
+  const readUsage = () =>
+    new Promise<void>((done) =>
+      execFile('orca', ['account', 'list', '--json'], { env, timeout: 10_000, maxBuffer: 4 << 20 }, (err: Error | null, out: string) => {
+        try {
+          if (err) throw err
+          usage = usageOf(JSON.parse(out).result?.rateLimits)
+        } catch (e) {
+          orca.log(`usage: ${(e as Error).message}`) // keeps the last one
+        }
+        done()
+      }),
+    )
+  const reread = () => readUsage().then(changed)
 
   const catchUp = () => reconcile().catch((e) => orca.log(`reconcile: ${e?.message ?? e}`)).then(changed)
 
@@ -220,14 +234,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   status('warning', 'Mascots', 'Connecting…')
   await catchUp()
   beat = setInterval(() => void catchUp(), HEARTBEAT)
-  void recount()
-  tokenBeat = setInterval(() => void recount(), TOKENS_EVERY)
+  void reread()
+  usageBeat = setInterval(() => void reread(), USAGE_EVERY)
 }
 
 export function deactivate() {
   clearInterval(beat)
-  clearInterval(tokenBeat)
-  tokens = null
+  clearInterval(usageBeat)
+  usage = { session: null, weekly: null }
   clearTimeout(pushTimer)
   agents.clear()
   shownStatus = ''

@@ -1,7 +1,7 @@
 // node --test bridge/*.test.mjs
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isShown, livePanes, reconcile, shownWorktrees, toReport } from './bridge.mjs'
+import { isShown, livePanes, reconcile, shownWorktrees, toReport, usageOf } from './bridge.mjs'
 
 const row = (paneKey, state, extra = {}) => ({ paneKey, state, agent: 'claude', workspace: 'main', title: 'fix login', ...extra })
 
@@ -74,13 +74,16 @@ test('an agent whose terminal closed leaves, even in an open worktree; chats hav
   assert.equal(isShown(row('structured-x', 'done', { kind: 'chat', worktreeId: 'wt' }), shown, live), true)
 })
 
-test('the report has the plugin shape, without tokens or subagents', () => {
+test('the report has the plugin shape, without subagents; usage keeps only the two percents', () => {
   const agents = new Map()
   reconcile(agents, [row('p1', 'working')], false)
-  assert.deepEqual(toReport('id-1', 'Ana', agents), {
+  assert.equal(toReport('id-1', 'Ana', agents).session, null)
+  const rateLimits = { claude: { session: { usedPercent: 21, resetsAt: 1 }, weekly: { usedPercent: 3 }, planType: 'team' }, codex: { session: null } }
+  assert.deepEqual(toReport('id-1', 'Ana', agents, usageOf(rateLimits)), {
     instanceId: 'id-1',
     name: 'Ana',
-    tokens: null,
+    session: 21,
+    weekly: 3,
     agents: [{ key: 'p1', label: 'claude', isWorking: true, activity: 'working', blip: null, seq: 0, helpers: [] }],
   })
 })

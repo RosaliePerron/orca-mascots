@@ -48,7 +48,6 @@
   "capabilities": [
     { "kind": "agent:read" },
     { "kind": "workspace:read" },
-    { "kind": "history:read" },
     { "kind": "storage:own" },
     { "kind": "settings:own" }
   ]
