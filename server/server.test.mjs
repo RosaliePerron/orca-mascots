@@ -1,7 +1,8 @@
 // node --test server/
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { byTokens, clean, colorOf, mergeByName } from './server.mjs'
+import { roomFor } from './public/floor.js'
+import { byTokens, clean, colorOf, mergeByName, stamp } from './server.mjs'
 
 test("a dev's Orcas show as one dev: first-seen id and colour, every agent, tokens added up", () => {
   const plugin = { id: 'win', name: 'Ana', color: 'c0', tokens: 500, agents: [] }
@@ -15,6 +16,26 @@ test("a dev's Orcas show as one dev: first-seen id and colour, every agent, toke
   assert.equal(mergeByName([bridge, plugin])[0].tokens, 500)
   assert.equal(mergeByName([bridge, { ...bridge, id: 'x' }])[0].tokens, null)
   assert.deepEqual(plugin.agents, [])
+})
+
+test('a minute without work sends an agent to the chill room; ten minutes of work with no such break, to the war room', () => {
+  const M = 60_000
+  let agents = []
+  const at = (t, isWorking, activity = 'working') => (agents = stamp([{ key: 'k', isWorking, activity }], agents, t))
+  const room = (t) => roomFor(agents[0], t)
+  at(0, false)
+  assert.equal(room(M - 1), null)
+  assert.equal(room(M), 'chill')
+  at(M, true)
+  assert.equal(room(10 * M), null)
+  at(9 * M, false)
+  at(9 * M + 30_000, true) // half a minute between turns: the same stretch
+  assert.equal(room(11 * M), 'war')
+  at(12 * M, true, 'waiting')
+  assert.equal(room(30 * M), null) // waiting on its dev: it wanders, in no room
+  at(14 * M, true) // two minutes waiting: a break, the stretch starts over
+  assert.equal(room(23 * M), null)
+  assert.equal(room(24 * M), 'war')
 })
 
 test('reports are rebuilt from known fields only', () => {

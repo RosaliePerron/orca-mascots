@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CHILL_AFTER } from './public/floor.js'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const TOKEN = process.env.TOKEN ?? ''
@@ -89,6 +90,26 @@ export function mergeByName(list) {
   return [...devs.values()]
 }
 
+// When each agent last stopped working (restSince, null while it works) and when its stretch of work
+// began (busySince): a stretch carries on through pauses shorter than a chill-room break. Waiting on
+// its dev is a pause. Stamped here, not on the page, so opening the page doesn't restart the clocks;
+// the page picks rooms from them (floor.js's roomFor).
+// ponytail: server clock vs the viewer's; a server restart starts every clock over
+export function stamp(agents, before, now) {
+  const was = new Map(before?.map((a) => [a.key, a]))
+  for (const a of agents) {
+    const p = was.get(a.key)
+    if (a.isWorking && a.activity !== 'waiting') {
+      a.restSince = null
+      a.busySince = p?.busySince != null && (p.restSince == null || now - p.restSince < CHILL_AFTER) ? p.busySince : now
+    } else {
+      a.restSince = p?.restSince ?? now
+      a.busySince = p?.busySince ?? null
+    }
+  }
+  return agents
+}
+
 const state = () =>
   JSON.stringify({
     place: PLACE,
@@ -146,6 +167,7 @@ async function report(req, res) {
       console.warn(`can't save ${SEEN_FILE}: ${e.message}`)
     }
   }
+  stamp(r.agents, instances.get(r.id)?.agents, Date.now())
   instances.set(r.id, { ...r, color: colorOf(seen.indexOf(r.id)), seenAt: Date.now() })
   broadcast()
   res.writeHead(204).end()

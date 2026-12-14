@@ -3,6 +3,8 @@
 const URL_ = process.argv[2] ?? 'http://localhost:8787'
 const TOKEN = process.env.TOKEN ?? ''
 const STATES = ['working', 'waiting', 'happy', 'idle', 'oops', 'idle']
+// These two never change, so the rooms fill: the chill room after a minute, the war room after ten.
+const HELD = { 'infra · terraform': 'working', 'web · dark mode': 'idle' }
 
 const devs = [
   { instanceId: 'demo-ana', name: 'Ana', agents: ['main · fix login', 'billing · refactor', 'docs · README'] },
@@ -12,7 +14,7 @@ const devs = [
 
 function advance(a) {
   a.step = (a.step + 1) % STATES.length
-  const s = STATES[a.step]
+  const s = HELD[a.label] ?? STATES[a.step]
   if (s === 'happy' || s === 'oops') a.seq++
   a.isWorking = s === 'working' || s === 'waiting'
   a.activity = s === 'waiting' ? 'waiting' : 'working'

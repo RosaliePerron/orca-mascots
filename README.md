@@ -27,7 +27,7 @@ Open `http://<host>:8787`. The token stops anyone else from posting to the serve
 
 Colours go out in the order devs first report, and are kept in a state file (`/data` in Docker, `~/.orca-mascots-instances.json` or `STATE_FILE` otherwise). Delete it to reset them.
 
-To see the page without any Orca, run `node server/demo.mjs [server-url]` (with `TOKEN` set if the server has one). It adds three fake devs that cycle through every state.
+To see the page without any Orca, run `node server/demo.mjs [server-url]` (with `TOKEN` set if the server has one). It adds three fake devs that cycle through every state, except two agents held still so the rooms fill: `web · dark mode` idles (chill room after a minute) and `infra · terraform` works non-stop (war room after ten).
 
 ## 2. Join the office (each dev)
 
@@ -74,6 +74,7 @@ Your dashboard name, a random id for your Orca, and one number: the tokens you'v
 
 - **Leaderboard.** The header's legend maps each colour to its dev, ranked by tokens used today. Reports under the same name are one dev: their agents and tokens add up, in the colour of the first one seen. Hover a chip for the exact count and that dev's agents. The count is the sum of `totalTokens` over the sessions in Orca's Agent Session History that were active since local midnight, read every minute. A session active today counts whole, earlier days included; subagent transcripts aren't counted. A dev on an older plugin or Orca shows `–` and ranks last.
 - **Desks.** Each agent gets a desk somewhere on the floor and keeps it while it's running.
+- **Rooms.** Along the front of the office, each through its own door. An agent that hasn't worked for a minute walks to the **chill room** (where it dozes off after two). One that has been working for ten minutes walks to the **war room**: a stretch of work carries on through pauses between turns, and only a pause long enough for the chill room starts it over. Waiting on you counts as a pause, and beats both rooms: it comes out to wander with its `?`. When its turn ends, it reacts where it is and walks back to its desk. The server keeps these clocks, so opening the page doesn't reset them. Change `CHILL_AFTER` and `WAR_AFTER` in `server/public/floor.js` to tune them. `?at=` (below) moves the clocks too: an hour ahead, every idle agent is in the chill room and every busy one in the war room; a time in the past empties both.
 - **Windows.** The light follows the sun in Québec City, worked out on the page, so it works offline. The server fetches the weather from [Open-Meteo](https://open-meteo.com) (no API key) every 10 minutes: clouds, rain, snow, fog and thunderstorms show in the windows and dim the room, and the ceiling lamps come on when it's dark. Change `PLACE` in `server/server.mjs` for your city. To preview, add `?at=2026-12-12T23:30-05:00` and/or `?weather=73` (a WMO weather code) to the page URL.
 
 The mascot is the one from the [Claude mascot mod](https://github.com/RosaliePerron/Claude-mascot), drawn on a canvas. Orca tells plugins less than Claude Code tells a mod, so some of its states never trigger here:
