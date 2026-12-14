@@ -39,7 +39,7 @@ export function reconcile(agents, rows, shareTitles, react = true) {
   for (const r of rows) {
     if (!r.paneKey) continue
     seen.add(r.paneKey)
-    const label = shareTitles ? `${r.workspace} · ${r.title ?? r.agent ?? 'agent'}` : (r.agent ?? 'agent')
+    const label = (shareTitles && r.title) || r.agent || 'agent'
     const known = agents.get(r.paneKey)
     if (known) known.label = label
     else agents.set(r.paneKey, fresh(label))
