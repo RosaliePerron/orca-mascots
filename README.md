@@ -64,7 +64,7 @@ When Orca's desktop app runs on Windows and your agents run in its WSL runtime, 
 SERVER_URL=http://mascots.internal:8787 TOKEN=some-shared-secret NAME="your-name (WSL)" node bridge/bridge.mjs
 ```
 
-It reads `orca agent list --json` every 3 seconds and reports like the plugin, as its own chip on the leaderboard. `SHARE_TITLES=1` shows workspace and title. It sends the same fields as the plugin, minus two it can't get from the CLI: tokens (keep the plugin installed for those) and subagents. Turns always end happy, since the CLI doesn't say how a turn ended.
+It reads `orca agent list --json` every 3 seconds and reports like the plugin, as its own chip on the leaderboard. `SHARE_TITLES=1` shows workspace and title. Orca lists an agent until its pane closes, so the bridge leaves out agents idle for more than 30 minutes (`IDLE_MINUTES`); one working or waiting on you always shows. It sends the same fields as the plugin, minus two it can't get from the CLI: tokens (keep the plugin installed for those) and subagents. Turns always end happy, since the CLI doesn't say how a turn ended.
 
 ### What leaves your machine
 

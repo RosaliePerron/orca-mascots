@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url'
 const POLL = 3000 // ms; `orca agent list` takes about half a second
 const HEARTBEAT = 20_000 // as the plugin: the server forgets an instance after 3 missed beats
 
+// Orca keeps a pane's agent listed until the pane closes, days later for a forgotten worktree.
+export const isActive = (row, now, idleMs) => row.state !== 'done' || now - (row.updatedAt ?? 0) < idleMs
+
 const fresh = (label) => ({ label, isWorking: false, activity: 'working', blip: null, seq: 0, helpers: {} })
 
 // The plugin's applyState, without a turn's outcome: the CLI doesn't give one, so every turn ends happy.
@@ -84,6 +87,7 @@ async function main() {
   const token = process.env.TOKEN ?? ''
   const name = String(process.env.NAME ?? '').trim() || process.env.USER || 'dev'
   const shareTitles = process.env.SHARE_TITLES === '1'
+  const idleMs = Number(process.env.IDLE_MINUTES ?? 30) * 60_000
   const orca = process.env.ORCA_CLI || 'orca'
   const instanceId = instanceIdFrom(process.env.STATE_FILE || join(homedir(), '.orca-mascots-bridge.json'))
 
@@ -95,7 +99,8 @@ async function main() {
 
   const tick = async () => {
     try {
-      const changed = reconcile(agents, await listAgents(orca), shareTitles, !first)
+      const rows = (await listAgents(orca)).filter((r) => isActive(r, Date.now(), idleMs))
+      const changed = reconcile(agents, rows, shareTitles, !first)
       first = false
       if (!changed && Date.now() - sentAt < HEARTBEAT) return
     } catch (e) {

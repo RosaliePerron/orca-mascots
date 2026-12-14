@@ -1,7 +1,7 @@
 // node --test bridge/*.test.mjs
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { reconcile, toReport } from './bridge.mjs'
+import { isActive, reconcile, toReport } from './bridge.mjs'
 
 const row = (paneKey, state, extra = {}) => ({ paneKey, state, agent: 'claude', workspace: 'main', title: 'fix login', ...extra })
 
@@ -35,6 +35,16 @@ test('closed panes leave, panes without a key are skipped, titles only when shar
   assert.equal(agents.get('p1').label, 'main · fix login')
   assert.equal(reconcile(agents, [], true), true)
   assert.equal(agents.size, 0)
+})
+
+test('a done agent leaves once idle for the window; a working or waiting one stays however old', () => {
+  const now = 10_000_000
+  const idle = 30 * 60_000
+  assert.equal(isActive(row('p', 'done', { updatedAt: now - idle + 1 }), now, idle), true)
+  assert.equal(isActive(row('p', 'done', { updatedAt: now - idle }), now, idle), false)
+  assert.equal(isActive(row('p', 'done'), now, idle), false)
+  assert.equal(isActive(row('p', 'working', { updatedAt: 0 }), now, idle), true)
+  assert.equal(isActive(row('p', 'blocked', { updatedAt: 0 }), now, idle), true)
 })
 
 test('the report has the plugin shape, without tokens or subagents', () => {
