@@ -3,7 +3,7 @@
 // the mod's band above the prompt (register.tsx) seen from the side: the agent's mascot on the right,
 // its subagents' mascots beside it toward the middle.
 import { ROWS, TICK, draw, hits, initial, modeOf, poke, receive, sprite, step } from './critter.js'
-import { EDGE, findSpot, REACH_DOWN, roomFor } from './floor.js'
+import { EDGE, findSpot, GAP, grid, REACH_DOWN, roomFor } from './floor.js'
 import { LABELS, lighting, skinOf, sunElevation } from './sky.js'
 
 const PW = 4 // CSS px per sim pixel across, and PH down: a sim pixel is a quarter of a terminal
@@ -12,15 +12,16 @@ const BAND = ROWS * 2 * PH // one mascot band, headroom included
 const FEET = 7 * PH // where a standing mascot's feet are, from the top of its band
 const WALL = 150 // the back wall's height; the floor runs from there to the bottom of the room
 const FIRST = WALL + 40 // the furthest back a desk's mascot stands
-const MIN_H = 560 // the room fills the window down to here at least
+const MIN_H = 400 // the room fills the window down to here at least
 const SLOT = 46 // cells of floor a desk takes: the mascot's 32, plus room for a subagent
+const DESK_W = SLOT * 2 * PW // that patch of floor, in px
 const MAIN_WIDTH = 32 // cells the main mascot wanders over (register.tsx)
 const HELPER_MIN = 12 // the fewest cells a subagent's mascot gets; past that, more go undrawn
 const LEAVES = 1000 // ms a mascot gets for its exit before it's dropped (register.tsx's HELPER_LEAVES)
 const SAY_MS = 2600
 const WALK = 4 // px a wandering mascot covers per tick across the floor (half that front to back)
-const ROOM_H = 170 // the rooms along the front of the office, partition included
-const WALL_UP = 44 // a room's partition, from its foot up
+const ROOMS_MIN = 300 // the rooms' column on the right, at least (a third of a narrow window)
+const WALL_UP = 44 // a room's back wall, from its foot up: low, like a partition
 const ROOM_COLS = 12 // cells a mascot gets in a room: room to fidget, not to stroll
 const SEAT = 96 // px between seats in a row: a ROOM_COLS band each
 // What makes the mod's critter component call receive(); anything else (a heartbeat) leaves it be.
@@ -138,9 +139,11 @@ const live = document.getElementById('live')
 const skyLabel = document.getElementById('sky')
 const devs = new Map() // by instance id
 const agents = new Map() // by `${instance id}/${agent key}`
-let fw = SLOT * 2 * PW // a desk's patch of floor, in px
+let fw = DESK_W // a desk's patch of floor, in px
 let cols = SLOT // and in cells
-let placedFor = 0 // the room width the desks were spread over; a new width spreads them again
+let placedFor = '' // the room size the desks were spread over; a new size spreads them again
+let fit = 1 // below 1 when the agents need more desks than the window has room for: the office zooms out
+let zoom = 1 // what the office is drawn at: `fit`, or less if its floor grew anyway
 let arrivals = 0
 
 // register.tsx's crewRoom: subagents share what's left of the row, each up to the main mascot's room.
@@ -255,6 +258,8 @@ function layout(desk) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  const offsetX = e.offsetX / zoom
+  const offsetY = e.offsetY / zoom
   // Front rows first: they're drawn over the ones behind. A mascot seated in a room is a band of its own.
   const bands = [...agents.values()].flatMap((d) => [
     ...(d.pos ? [{ feet: d.pos.feet, x: d.pos.x + d.inset, list: d.drawn ?? [], at: (m) => m.offset }] : []),
@@ -262,22 +267,31 @@ canvas.addEventListener('pointerdown', (e) => {
   ])
   for (const b of bands.sort((p, q) => q.feet - p.feet)) {
     const top = b.feet - FEET
-    if (e.offsetY < top || e.offsetY >= top + BAND) continue
-    const cell = Math.floor((e.offsetX - b.x) / (2 * PW))
+    if (offsetY < top || offsetY >= top + BAND) continue
+    const cell = Math.floor((offsetX - b.x) / (2 * PW))
     const m = b.list.find((m) => cell >= b.at(m) && cell < b.at(m) + m.columns)
     if (m && hits(m.sim, m.columns, { x: cell - b.at(m) })) return void (m.sim = poke(m.sim))
   }
 })
 
+// A rect with its edges on whole device pixels (`snap` of them per px), so that zoomed out, a
+// sprite's cells still meet without a seam between them.
+let snap = 1
+const fill = (c, x, y, w, h) => {
+  const x0 = Math.round(x * snap) / snap
+  const y0 = Math.round(y * snap) / snap
+  c.fillRect(x0, y0, Math.round((x + w) * snap) / snap - x0, Math.round((y + h) * snap) / snap - y0)
+}
 const R = (c, color, x, y, w, h) => {
   c.fillStyle = color
-  c.fillRect(x, y, w, h)
+  fill(c, x, y, w, h)
 }
 
 // The room: back wall with windows onto the city's sky and whatever hangs on it, furniture against it,
-// ceiling lamps, a wooden floor and a rug up to the rooms at the `front`. `env` is the time of day and
-// weather (see environment()).
-function office(c, W, H, front, p, env) {
+// ceiling lamps, a wooden floor and a rug under the desks; and the floors of the rooms in the column on
+// the right (floorPlan()), behind a wall with a door into each. `env` is the time of day and weather
+// (see environment()).
+function office(c, W, H, plan, p, env) {
   const { L, beat } = env
   R(c, p.wall, 0, 0, W, WALL)
   for (let x = 10; x < W; x += 20) R(c, p.stripe, x, 0, 5, WALL - 10)
@@ -288,16 +302,32 @@ function office(c, W, H, front, p, env) {
     for (let x = (row % 2) * 40 + 20; x < W; x += 80) R(c, p.seam, x, y - 10, 2, 10)
   }
   R(c, 'rgba(0,0,0,0.12)', 0, WALL, W, 4) // the wall's shadow on the floor
-  if (front - WALL > 120) {
-    // a big rug down the middle of the room, under the desks
-    const rx = Math.round(W * 0.12)
-    R(c, p.rug, rx, WALL + 60, W - 2 * rx, front - WALL - 90)
-    R(c, p.rug2, rx + 8, WALL + 68, W - 2 * rx - 16, front - WALL - 106)
-    R(c, p.rug, rx + 14, WALL + 74, W - 2 * rx - 28, front - WALL - 118)
+  if (H - WALL > 120) {
+    // a big rug down the middle of the office, under the desks
+    const rx = Math.round(plan.x * 0.1)
+    R(c, p.rug, rx, WALL + 60, plan.x - 2 * rx, H - WALL - 90)
+    R(c, p.rug2, rx + 8, WALL + 68, plan.x - 2 * rx - 16, H - WALL - 106)
+    R(c, p.rug, rx + 14, WALL + 74, plan.x - 2 * rx - 28, H - WALL - 118)
   }
+  for (const r of [plan.chill, plan.war]) {
+    const war = r === plan.war
+    R(c, war ? p.tile : p.carpet, r.x0, r.base, r.x1 - r.x0, r.bottom - r.base)
+    for (let y = r.base + 4, row = 0; y < r.bottom; y += 16, row++) {
+      for (let x = r.x0 + (row % 2) * 16; x < r.x1; x += 32) R(c, war ? p.tile2 : p.carpet2, x, war ? y - 4 : y, war ? 16 : 3, war ? 16 : 3)
+    }
+  }
+  // The wall between the office and the rooms, seen from above like the floor, and its doors (doorway()).
+  let y = plan.chill.top
+  for (const { door } of [plan.chill, plan.war]) {
+    R(c, p.base, plan.x - 6, y, 6, door - 44 - y)
+    R(c, p.base, plan.x - 9, door - 48, 12, 4)
+    R(c, p.base, plan.x - 9, door + 6, 12, 4)
+    y = door + 10
+  }
+  R(c, p.base, plan.x - 6, y, 6, H - y)
 
   const windows = []
-  for (let i = 0, x = 24; x < W - 90; i++, x += 170) {
+  for (let i = 0, x = 24; x < plan.x - 90; i++, x += 170) {
     const kind = ['window', 'board', 'window', 'shelf', 'window', 'clock', 'window', 'plant', 'window', 'cooler'][i % 10]
     if (kind === 'window') {
       windows.push(x)
@@ -522,135 +552,125 @@ function pane(c, x, i, lit, p, env) {
   }
 }
 
-// The rooms along the front of the office (floorPlan()), each behind a partition with a door: the
-// chill room (coffee, a couch, a game on the TV, a ping-pong table) and the war room (a chart in the red, a beacon,
-// pizza). Drawn at the partitions' foot, so whatever is behind them shows only through the doors.
-function rooms(c, plan, H, p, beat, skin) {
-  const { top, base } = plan
+// One of the rooms in the column on the right (floorPlan()): its back wall, low like a partition, and
+// what stands against it. The chill room has coffee, a couch, a game on the TV, a ping-pong table
+// and, for the holidays, a tree; the war room a beacon, a chart in the red, pizza. Drawn at the
+// wall's foot, so it stands in front of whatever is behind it. The chill room's back wall is the
+// office's own, lower down.
+function aRoom(c, r, war, p, beat, skin) {
+  const { x0, x1, top, base } = r
+  const w = x1 - x0
   const bounce = (n, span) => Math.abs((n % (2 * span)) - span) // 0 → span → 0 …
-  for (const r of [plan.chill, plan.war]) {
-    const war = r === plan.war
-    const w = r.x1 - r.x0
-    R(c, war ? p.tile : p.carpet, r.x0, base, w, H - base)
-    for (let y = base + 4, row = 0; y < H; y += 16, row++) {
-      for (let x = r.x0 + (row % 2) * 16; x < r.x1; x += 32) R(c, war ? p.tile2 : p.carpet2, x, war ? y - 4 : y, war ? 16 : 3, war ? 16 : 3)
-    }
-    R(c, 'rgba(0,0,0,0.15)', r.x0, base, w, 5) // the partition's shadow
-    for (const [x0, x1] of [[r.x0, r.door - 40], [r.door + 40, r.x1]]) {
-      R(c, war ? p.warWall : p.chillWall, x0, top, x1 - x0, WALL_UP)
-      R(c, p.frame, x0, top, x1 - x0, 3)
-      R(c, p.base, x0, base - 5, x1 - x0, 5)
-    }
-    R(c, p.base, r.door - 44, top, 4, WALL_UP) // the door's frame
-    R(c, p.base, r.door + 40, top, 4, WALL_UP)
+  R(c, war ? p.warWall : p.chillWall, x0, top, w, WALL_UP)
+  R(c, p.frame, x0, top, w, 3)
+  R(c, p.base, x0, base - 5, w, 5)
+  R(c, 'rgba(0,0,0,0.15)', x0, base, w, 5) // the wall's shadow
 
-    c.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace'
-    c.textBaseline = 'middle'
-    const name = war ? 'WAR ROOM' : 'CHILL ROOM'
-    const nw = Math.ceil(c.measureText(name).width) + 10
-    const sx = r.door - 56 - nw
-    if (sx > r.x0 + 8) {
-      R(c, war ? '#b3261e' : p.frame, sx, top + 9, nw, 15)
-      c.fillStyle = war ? '#fff' : '#2b2f3a'
-      c.fillText(name, sx + 5, top + 17)
+  c.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace'
+  c.textBaseline = 'middle'
+  const name = war ? 'WAR ROOM' : 'CHILL ROOM'
+  const nw = Math.ceil(c.measureText(name).width) + 10
+  const sx = x0 + 56
+  if (sx + nw < x1 - 8) {
+    R(c, war ? '#b3261e' : p.frame, sx, top + 9, nw, 15)
+    c.fillStyle = war ? '#fff' : '#2b2f3a'
+    c.fillText(name, sx + 5, top + 17)
+  }
+  if (!war) {
+    // a coffee machine at the end, steaming now and then
+    R(c, p.metal, x0 + 10, base - 44, 32, 6)
+    R(c, p.metal2, x0 + 12, base - 38, 28, 50)
+    R(c, p.bezel, x0 + 22, base - 22, 8, 4)
+    R(c, '#fffaf0', x0 + 21, base - 6, 10, 9)
+    if (beat % 30 < 15) R(c, 'rgba(255,255,255,0.5)', x0 + 24 + (beat % 2), base - 14, 2, 5)
+    const cw = Math.min(150, w - 62 - 16)
+    if (cw >= 70) {
+      // a couch against the wall, under the sign
+      const cx = x0 + 62
+      R(c, p.couch, cx, base - 18, cw, 16)
+      R(c, p.couch2, cx, base - 4, cw, 10)
+      R(c, p.couch, cx + Math.floor(cw / 2), base - 16, 2, 12)
+      R(c, p.couch, cx - 6, base - 10, 8, 18)
+      R(c, p.couch, cx + cw - 2, base - 10, 8, 18)
     }
-    const right = r.x1 - r.door - 64 // what's free of the partition right of the door
-    if (!war) {
-      if (right >= 64) {
-        // a TV playing pong
-        const tx = r.door + 56
-        R(c, p.bezel, tx, top + 6, 64, 32)
-        R(c, '#10261a', tx + 3, top + 9, 58, 26)
-        const bx = tx + 8 + bounce(beat, 46)
-        const by = top + 11 + bounce(Math.floor(beat * 0.7), 20)
-        R(c, '#e8ffe8', bx, by, 2, 2)
-        R(c, '#e8ffe8', tx + 5, Math.min(top + 26, by - 3), 2, 7)
-        R(c, '#e8ffe8', tx + 57, Math.min(top + 26, Math.max(top + 10, by - 5)), 2, 7)
-      }
-      const tw = Math.min(200, r.x1 - 80 - (r.door + 52)) // clear of the door and the corner plant
-      if (tw >= 90) {
-        // a ping-pong table under the TV, paddles and ball left on it
-        const tx = r.door + 52
-        const ty = base + 8
-        const td = 32 // the top's depth, seen from above
-        R(c, 'rgba(0,0,0,0.15)', tx - 2, ty + td + 16, tw + 4, 4)
-        for (const lx of [tx + 6, tx + tw - 9]) R(c, p.metal2, lx, ty + td + 4, 3, 13)
-        R(c, p.table, tx, ty, tw, td)
-        for (const [lx, ly, lw, lh] of [[0, 0, tw, 2], [0, td - 2, tw, 2], [0, 0, 2, td], [tw - 2, 0, 2, td], [0, td / 2 - 1, tw, 1]]) R(c, p.frame, tx + lx, ty + ly, lw, lh)
-        R(c, p.table2, tx, ty + td, tw, 4)
-        const nx = tx + Math.floor(tw / 2) - 1
-        R(c, p.board, nx, ty - 6, 3, td + 6)
-        R(c, p.metal2, nx - 1, ty - 8, 5, 3)
-        R(c, p.metal2, nx - 1, ty + td - 2, 5, 3)
-        R(c, p.couch, tx + 20, ty + 7, 12, 10)
-        R(c, p.desk, tx + 32, ty + 10, 7, 4)
-        R(c, p.bezel, tx + tw - 32, ty + 15, 12, 10)
-        R(c, p.desk, tx + tw - 39, ty + 18, 7, 4)
-        R(c, p.frame, nx + 22, ty + 9, 4, 4)
-      }
-      // a coffee machine at the end, steaming now and then
-      R(c, p.metal, r.x0 + 10, base - 44, 32, 6)
-      R(c, p.metal2, r.x0 + 12, base - 38, 28, 50)
-      R(c, p.bezel, r.x0 + 22, base - 22, 8, 4)
-      R(c, '#fffaf0', r.x0 + 21, base - 6, 10, 9)
-      if (beat % 30 < 15) R(c, 'rgba(255,255,255,0.5)', r.x0 + 24 + (beat % 2), base - 14, 2, 5)
-      const cw = Math.min(150, sx - 6 - (r.x0 + 62))
-      if (cw >= 70) {
-        // a couch against the partition
-        const cx = r.x0 + 62
-        R(c, p.couch, cx, base - 18, cw, 16)
-        R(c, p.couch2, cx, base - 4, cw, 10)
-        R(c, p.couch, cx + Math.floor(cw / 2), base - 16, 2, 12)
-        R(c, p.couch, cx - 6, base - 10, 8, 18)
-        R(c, p.couch, cx + cw - 2, base - 10, 8, 18)
-      }
-      if (right >= 140 && skin.tree) {
-        // a holiday tree in the corner, its baubles blinking, a present under it
-        const gx = r.x1 - 56
-        R(c, '#6b4226', gx + 19, base - 8, 6, 14)
-        for (const [dx, dy, w] of [[0, -20, 44], [5, -32, 34], [10, -44, 24], [15, -54, 14], [19, -60, 6]]) R(c, p.leaf, gx + dx, base + dy, w, 12)
-        R(c, '#ffd84d', gx + 19, base - 66, 6, 6)
-        ;[[5, -14], [36, -16], [13, -27], [29, -26], [20, -18], [17, -40], [26, -38], [21, -50]].forEach(([dx, dy], k) => R(c, skin.colors[(k + (beat >> 3)) % skin.colors.length], gx + dx, base + dy, 4, 4))
-        R(c, '#c0392b', gx - 18, base - 2, 16, 12)
-        R(c, '#ffd84d', gx - 11, base - 2, 2, 12)
-        R(c, '#2c6fbb', gx + 46, base, 10, 8)
-      } else if (right >= 140) {
-        // a plant in the corner
-        const gx = r.x1 - 44
-        R(c, p.leaf, gx + 12, base - 40, 8, 28)
-        R(c, p.leaf2, gx + 2, base - 32, 12, 12)
-        R(c, p.leaf2, gx + 18, base - 36, 12, 14)
-        R(c, p.pot, gx + 4, base - 12, 24, 22)
-      }
-    } else {
-      const cw = Math.min(150, right)
-      if (cw >= 64) {
-        // a chart heading the wrong way
-        const cx = r.door + 56
-        R(c, p.bezel, cx, top + 4, cw, 36)
-        R(c, '#1d0f12', cx + 3, top + 7, cw - 6, 30)
-        for (let i = 0, x = cx + 6; x < cx + cw - 8; i++, x += 3) {
-          const y = top + 10 + Math.min(24, Math.floor(i * 0.5) + (hash(`war${i + (beat >> 2)}`) % 6))
-          R(c, '#ff5a4f', x, y, 2, 2)
-        }
-        if (beat % 10 < 5) R(c, '#ff5a4f', cx + cw - 12, top + 9, 6, 6)
-      }
-      // a beacon on the partition, flashing
-      const on = beat % 10 < 5
-      if (on) R(c, 'rgba(255,59,48,0.18)', r.x0 + 12, top - 22, 30, 26)
-      R(c, p.metal2, r.x0 + 20, top - 4, 14, 4)
-      R(c, on ? '#ff3b30' : '#7a1c17', r.x0 + 22, top - 12, 10, 8)
-      if (right >= 220) {
-        // a stack of pizza boxes
-        const px = r.x1 - 60
-        for (let k = 0; k < 3; k++) {
-          R(c, '#d9b98a', px + (k % 2) * 3, base - 2 - k * 7, 40, 6)
-          R(c, '#b8956a', px + (k % 2) * 3, base + 3 - k * 7, 40, 1)
-        }
-      }
+    if (w >= 240) {
+      // a TV playing pong, up on the back wall over the couch
+      const tx = x0 + 110
+      const ty = top - 44
+      R(c, p.bezel, tx, ty + 6, 64, 32)
+      R(c, '#10261a', tx + 3, ty + 9, 58, 26)
+      const bx = tx + 8 + bounce(beat, 46)
+      const by = ty + 11 + bounce(Math.floor(beat * 0.7), 20)
+      R(c, '#e8ffe8', bx, by, 2, 2)
+      R(c, '#e8ffe8', tx + 5, Math.min(ty + 26, by - 3), 2, 7)
+      R(c, '#e8ffe8', tx + 57, Math.min(ty + 26, Math.max(ty + 10, by - 5)), 2, 7)
+    }
+    if (r.table) {
+      // a ping-pong table in front of the couch, under the TV, paddles and ball left on it
+      const tw = Math.min(200, w - 142) // clear of the corner plant
+      const tx = x0 + 62
+      const ty = base + 8
+      const td = 32 // the top's depth, seen from above
+      R(c, 'rgba(0,0,0,0.15)', tx - 2, ty + td + 16, tw + 4, 4)
+      for (const lx of [tx + 6, tx + tw - 9]) R(c, p.metal2, lx, ty + td + 4, 3, 13)
+      R(c, p.table, tx, ty, tw, td)
+      for (const [lx, ly, lw, lh] of [[0, 0, tw, 2], [0, td - 2, tw, 2], [0, 0, 2, td], [tw - 2, 0, 2, td], [0, td / 2 - 1, tw, 1]]) R(c, p.frame, tx + lx, ty + ly, lw, lh)
+      R(c, p.table2, tx, ty + td, tw, 4)
+      const nx = tx + Math.floor(tw / 2) - 1
+      R(c, p.board, nx, ty - 6, 3, td + 6)
+      R(c, p.metal2, nx - 1, ty - 8, 5, 3)
+      R(c, p.metal2, nx - 1, ty + td - 2, 5, 3)
+      R(c, p.couch, tx + 20, ty + 7, 12, 10)
+      R(c, p.desk, tx + 32, ty + 10, 7, 4)
+      R(c, p.bezel, tx + tw - 32, ty + 15, 12, 10)
+      R(c, p.desk, tx + tw - 39, ty + 18, 7, 4)
+      R(c, p.frame, nx + 22, ty + 9, 4, 4)
+    }
+    if (w >= 300 && skin.tree) {
+      // a holiday tree in the corner, its baubles blinking, a present under it
+      const gx = x1 - 56
+      R(c, '#6b4226', gx + 19, base - 8, 6, 14)
+      for (const [dx, dy, w] of [[0, -20, 44], [5, -32, 34], [10, -44, 24], [15, -54, 14], [19, -60, 6]]) R(c, p.leaf, gx + dx, base + dy, w, 12)
+      R(c, '#ffd84d', gx + 19, base - 66, 6, 6)
+      ;[[5, -14], [36, -16], [13, -27], [29, -26], [20, -18], [17, -40], [26, -38], [21, -50]].forEach(([dx, dy], k) => R(c, skin.colors[(k + (beat >> 3)) % skin.colors.length], gx + dx, base + dy, 4, 4))
+      R(c, '#c0392b', gx - 18, base - 2, 16, 12)
+      R(c, '#ffd84d', gx - 11, base - 2, 2, 12)
+      R(c, '#2c6fbb', gx + 46, base, 10, 8)
+    } else if (w >= 300) {
+      // a plant in the corner
+      const gx = x1 - 44
+      R(c, p.leaf, gx + 12, base - 40, 8, 28)
+      R(c, p.leaf2, gx + 2, base - 32, 12, 12)
+      R(c, p.leaf2, gx + 18, base - 36, 12, 14)
+      R(c, p.pot, gx + 4, base - 12, 24, 22)
+    }
+    return
+  }
+  // a beacon on the wall, flashing
+  const on = beat % 10 < 5
+  if (on) R(c, 'rgba(255,59,48,0.18)', x0 + 12, top - 22, 30, 26)
+  R(c, p.metal2, x0 + 20, top - 4, 14, 4)
+  R(c, on ? '#ff3b30' : '#7a1c17', x0 + 22, top - 12, 10, 8)
+  const cx = sx + nw + 16
+  const cw = Math.min(150, x1 - (w >= 300 ? 72 : 8) - cx)
+  if (cw >= 64) {
+    // a chart heading the wrong way
+    R(c, p.bezel, cx, top + 4, cw, 36)
+    R(c, '#1d0f12', cx + 3, top + 7, cw - 6, 30)
+    for (let i = 0, x = cx + 6; x < cx + cw - 8; i++, x += 3) {
+      const y = top + 10 + Math.min(24, Math.floor(i * 0.5) + (hash(`war${i + (beat >> 2)}`) % 6))
+      R(c, '#ff5a4f', x, y, 2, 2)
+    }
+    if (on) R(c, '#ff5a4f', cx + cw - 12, top + 9, 6, 6)
+  }
+  if (w >= 300) {
+    // a stack of pizza boxes
+    const px = x1 - 60
+    for (let k = 0; k < 3; k++) {
+      R(c, '#d9b98a', px + (k % 2) * 3, base - 2 - k * 7, 40, 6)
+      R(c, '#b8956a', px + (k % 2) * 3, base + 3 - k * 7, 40, 1)
     }
   }
-  R(c, p.base, plan.war.x0 - 3, top, 6, H - top) // the wall between them
 }
 
 // A desk with its chair and a monitor that shows what its agent is up to.
@@ -711,24 +731,28 @@ function bubble(c, W, text, cx, top) {
 function paint(W, H, env, plan) {
   const palette = tint(env.L.daylight, env.skin)
   const dpr = devicePixelRatio || 1
-  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
-    canvas.width = Math.round(W * dpr)
-    canvas.height = Math.round(H * dpr)
-    canvas.style.width = `${W}px`
-    canvas.style.height = `${H}px`
+  const z = dpr * zoom
+  snap = z
+  if (canvas.width !== Math.round(W * z) || canvas.height !== Math.round(H * z)) {
+    canvas.width = Math.round(W * z)
+    canvas.height = Math.round(H * z)
+    const shown = Math.min(room.parentNode.clientWidth - 40, Math.round(W * zoom)) // rounding never makes it overflow
+    canvas.style.width = `${shown}px`
+    canvas.style.height = `${Math.round(H * zoom)}px`
+    room.style.width = `${shown + 8}px` // its border included
   }
   const c = ctx
-  c.setTransform(dpr, 0, 0, dpr, 0, 0)
-  office(c, W, H, plan.top, palette, env)
+  c.setTransform(z, 0, 0, z, 0, 0)
+  office(c, W, H, plan, palette, env)
 
-  // Back to front, so whatever is nearer the viewer (a desk, a room's partition, a mascot out of its
+  // Back to front, so whatever is nearer the viewer (a desk, a room's back wall, a mascot out of its
   // desk) stands over what's behind it.
   const bubbles = []
   const say = (m, cx, top) => m.say && m.sim.t < m.say.until && bubbles.push([m.say.text, cx, top + 2 * PH])
   // A mascot's band from `ox` across, `top` down: the critter in whatever state it's in.
   const band = (m, ox, top) => {
     const { px, mark } = draw(m.sim, m.columns)
-    px.forEach((line, y) => line.forEach((lit, x) => lit && c.fillRect(ox + x * PW, top + y * PH, PW, PH)))
+    px.forEach((line, y) => line.forEach((lit, x) => lit && fill(c, ox + x * PW, top + y * PH, PW, PH)))
     if (mark) {
       c.font = `bold ${2 * PH - 2}px ui-monospace, monospace`
       c.textBaseline = 'top'
@@ -769,7 +793,7 @@ function paint(W, H, env, plan) {
     const top = w.feet - FEET // its band, as at a desk
     const y0 = top + 2 * PH + (!w.moving && beat % 12 < 2 ? PH : 0)
     c.fillStyle = d.dev.color
-    sprite(pose).forEach((row, dy) => [...row].forEach((p, dx) => p === '#' && c.fillRect(w.x + dx * PW, y0 + dy * PH, PW, PH)))
+    sprite(pose).forEach((row, dy) => [...row].forEach((p, dx) => p === '#' && fill(c, w.x + dx * PW, y0 + dy * PH, PW, PH)))
     if (modeOf(d.main.sim) === 'waiting') {
       c.font = `bold ${2 * PH - 2}px ui-monospace, monospace`
       c.textBaseline = 'top'
@@ -781,7 +805,7 @@ function paint(W, H, env, plan) {
   const scene = [
     ...desks.map((d) => [d.pos.feet, () => atDesk(d)]),
     ...desks.filter((d) => d.away).map((d) => [d.away.feet + 0.5, () => (d.away.seated ? seated(d) : walker(d))]),
-    [plan.base, () => rooms(c, plan, H, palette, env.beat, env.skin)],
+    ...[plan.chill, plan.war].map((r) => [r.base, () => aRoom(c, r, r === plan.war, palette, env.beat, env.skin)]),
   ]
   for (const [, paintIt] of scene.sort((a, b) => a[0] - b[0])) paintIt()
   for (const [text, cx, top] of bubbles) bubble(c, W, text, cx, top)
@@ -790,22 +814,45 @@ function paint(W, H, env, plan) {
 // Where the agent's mascot stands at its desk: the left of its sprite, in room px.
 const homeX = (d) => d.pos.x + d.inset + (d.main.offset * 2 + (Number.isFinite(d.main.sim.x) ? d.main.sim.x : d.main.columns * 2 - 20)) * PW
 
-// The rooms along the front of the office, side by side (drawn by rooms()): `top` is their
-// partitions' top, `base` their foot.
-function floorPlan(W, H) {
-  const top = H - ROOM_H
-  const mid = Math.round(W / 2)
-  const room = (x0, x1) => ({ x0, x1, door: Math.round((x0 + x1) / 2) })
-  return { top, base: top + WALL_UP, chill: room(0, mid), war: room(mid, W) }
+// How wide the open office is in a room `W` wide: whole columns of desks, the rooms taking the rest.
+function openWidth(W) {
+  const cols = Math.floor((W - Math.min(ROOMS_MIN, Math.round(W / 3)) - 2 * EDGE + GAP) / (DESK_W + GAP))
+  return cols < 1 ? W - Math.min(ROOMS_MIN, Math.round(W / 3)) : cols * (DESK_W + GAP) - GAP + 2 * EDGE
 }
 
-// Seat i of a room, where its mascot's sprite stands: two staggered rows in front of the partition.
-function seat(plan, room, i) {
+// The zoom at which a window W by `tall` has desks for `count` agents: the office drawn smaller,
+// with more floor, in the window's shape.
+function zoomFor(count, W, tall) {
+  let z = 1
+  for (; z > 0.3; z = Math.round(z * 100 - 5) / 100) {
+    const open = openWidth(Math.round(W / z))
+    const g = grid({ W: open, fw: Math.min(DESK_W, open), top: FIRST, bottom: Math.round(tall / z) })
+    if (g.cols * g.rows >= count) break
+  }
+  return z
+}
+
+// The rooms, one above the other in a column right of the open office, which ends at `x`: the chill
+// room at the back, against the office's back wall, the war room in front. A room's back wall runs
+// from `top` to `base`, its floor from there to `bottom`, and its door, on the office's side, is at
+// `door` from front to back. Drawn by office() and aRoom().
+function floorPlan(x, W, H) {
+  const mid = Math.round((WALL + H) / 2)
+  const room = (top, bottom) => ({ x0: x, x1: W, top, base: top + WALL_UP, bottom, door: Math.round((top + WALL_UP + bottom) / 2) })
+  const chill = room(WALL - WALL_UP, mid)
+  chill.table = W - x - 142 >= 90 // a ping-pong table in front of its couch (aRoom()), where its first row of seats would be
+  return { x, H, chill, war: room(mid, H) }
+}
+
+// Seat i of a room, where its mascot's sprite stands: staggered rows from its back wall to its front.
+function seat(room, i) {
   const perRow = Math.max(1, Math.floor((room.x1 - room.x0 - 184) / SEAT) + 1)
-  const k = i % (2 * perRow)
-  const lap = Math.floor(i / (2 * perRow)) // ponytail: past two full rows, newcomers squeeze in a step aside
-  const row = k % 2
-  return { x: room.x0 + 56 + Math.floor(k / 2) * SEAT + row * (SEAT / 2) + ((lap * 28) % (SEAT / 2)), feet: plan.base + 56 + row * 48 + (lap % 2) * 6 }
+  const first = room.base + 56 + (room.table ? 48 : 0) // the first row's feet
+  const rows = Math.max(1, Math.floor((room.bottom - first - 8) / 48) + 1)
+  const k = i % (perRow * rows)
+  const lap = Math.floor(i / (perRow * rows)) // ponytail: in a full room, newcomers squeeze in a step aside
+  const row = Math.floor(k / perRow)
+  return { x: room.x0 + 56 + (k % perRow) * SEAT + (row % 2) * (SEAT / 2) + ((lap * 28) % (SEAT / 2)), feet: first + row * 48 + (lap % 2) * 6 }
 }
 
 const freeSeat = (d, goal) => {
@@ -815,8 +862,8 @@ const freeSeat = (d, goal) => {
   return i
 }
 
-// Through a room's door, from the office in: just behind the partition, then just inside.
-const doorway = (plan, room) => [{ x: room.door - 32, feet: plan.top - 4 }, { x: room.door - 32, feet: plan.base + 30 }]
+// Through a room's door, from the office in: just outside the wall, then just inside.
+const doorway = (plan, room) => [{ x: plan.x - 72, feet: room.door }, { x: plan.x + 8, feet: room.door }]
 
 // Where an agent's mascot goes. Waiting on its dev, it gets up and wanders the office with its `?`,
 // stopping here and there; long enough without work, or at work, it takes a seat in a room
@@ -824,7 +871,7 @@ const doorway = (plan, room) => [{ x: room.door - 32, feet: plan.top - 4 }, { x:
 // is before it sets off; rooms are entered and left by their door. Only back at its desk does it
 // pick up its desk animations again.
 // ponytail: its subagents' mascots stay at its desk, even while it's in the war room
-function travel(d, plan, W) {
+function travel(d, plan) {
   const mode = modeOf(d.main.sim)
   const goal = d.leaveAt
     ? null
@@ -839,24 +886,24 @@ function travel(d, plan, W) {
   if (!goal) return void (a.seated || (d.away = null)) // it leaves from its seat in a room, or else from its desk
   if (goal !== a.goal) {
     // out by the door of the room it's in, if any, then in by its new room's
-    const from = a.feet > plan.top && (a.x < plan.war.x0 ? plan.chill : plan.war)
-    a.path = from ? doorway(plan, from).reverse().slice(a.feet > plan.base ? 0 : 1) : []
+    const from = a.x > plan.x - 72 && (a.feet < plan.war.top ? plan.chill : plan.war)
+    a.path = from ? doorway(plan, from).reverse().slice(a.x >= plan.x ? 0 : 1) : []
     if (plan[goal]) a.path.push(...doorway(plan, plan[goal]))
     Object.assign(a, { goal, seated: false, seat: plan[goal] ? freeSeat(d, goal) : null, rest: 0, spot: null })
   }
-  if (a.seated) return void Object.assign(a, seat(plan, plan[goal], a.seat)) // the rooms move down as desks fill the floor
+  if (a.seated) return void Object.assign(a, seat(plan[goal], a.seat)) // the rooms change size with the office
   let to = a.path[0]
   if (!to && goal === 'wander') {
     if (t >= a.rest) {
       a.spot = {
-        x: Math.round(8 + Math.random() * Math.max(0, W - 80)),
-        feet: Math.round(FIRST + Math.random() * Math.max(0, plan.top - REACH_DOWN - 16 - FIRST)),
+        x: Math.round(8 + Math.random() * Math.max(0, plan.x - 88)),
+        feet: Math.round(FIRST + Math.random() * Math.max(0, plan.H - REACH_DOWN - 16 - FIRST)),
       }
       a.rest = Infinity // until it gets there
     }
     to = a.spot
   }
-  to ??= goal === 'desk' ? { x: homeX(d), feet: d.pos.feet } : seat(plan, plan[goal], a.seat)
+  to ??= goal === 'desk' ? { x: homeX(d), feet: d.pos.feet } : seat(plan[goal], a.seat)
   const dx = to.x - a.x
   const dy = to.feet - a.feet
   a.moving = dx !== 0 || dy !== 0
@@ -885,12 +932,18 @@ function tick() {
     }
   }
 
-  const W = room.clientWidth
-  fw = Math.min(SLOT * 2 * PW, W)
+  // The window's room for the office, which is drawn at `zoom`: W and tall on screen, W / zoom and
+  // tall / zoom in the office's own px, which everything else is in.
+  const shown = room.parentNode.clientWidth - 40 // main's padding and the room's border (the room narrows if its floor grows)
+  const tall = Math.max(MIN_H, Math.floor(innerHeight - room.offsetTop - 24)) // 24: the room's border and main's padding
+  // Zoomed out with room for two more, so agents coming and going around a size don't reshuffle the desks.
+  if (zoomFor(agents.size, shown, tall) < fit || zoomFor(agents.size + 2, shown, tall) > fit) fit = zoomFor(agents.size + 2, shown, tall)
+  const W = Math.round(shown / fit)
+  const open = openWidth(W) // the open office, left of the rooms
+  fw = Math.min(DESK_W, open)
   cols = Math.floor(fw / (2 * PW))
-  const tall = Math.max(MIN_H, Math.floor(innerHeight - room.offsetTop - 24))
-  if (W !== placedFor) {
-    placedFor = W
+  if (`${shown}x${tall}@${fit}` !== placedFor) {
+    placedFor = `${shown}x${tall}@${fit}`
     for (const d of agents.values()) {
       d.pos = null
       if (!d.away?.seated) d.away = null // a walker's path is in the old room's coordinates; it starts over from its desk
@@ -899,11 +952,13 @@ function tick() {
   // Desks keep their spot; a newcomer takes one clear of all of them (floor.js).
   const placed = [...agents.values()].filter((d) => d.pos).map((d) => d.pos)
   for (const d of [...agents.values()].filter((d) => !d.pos).sort((a, b) => a.order - b.order)) {
-    d.pos = findSpot(d.decor, placed, { W, fw, top: FIRST, bottom: tall - ROOM_H })
+    d.pos = findSpot(d.decor, placed, { W: open, fw, top: FIRST, bottom: Math.round(tall / fit) })
     placed.push(d.pos)
   }
-  const H = Math.max(tall, ...placed.map((p) => p.feet + REACH_DOWN + EDGE + ROOM_H))
-  const plan = floorPlan(W, H)
+  // ponytail: past the smallest zoom (zoomFor()), the floor grows instead and the office shrinks to fit, narrower than the page
+  const H = Math.max(Math.round(tall / fit), ...placed.map((p) => p.feet + REACH_DOWN + EDGE))
+  zoom = tall / H
+  const plan = floorPlan(open, W, H)
 
   for (const d of agents.values()) {
     d.inset = fw - cols * 2 * PW
@@ -918,11 +973,11 @@ function tick() {
         m.quipAt = m.sim.t + 25_000 + Math.random() * 35_000
       }
     }
-    travel(d, plan, W)
+    travel(d, plan)
     if (d.away) d.drawn = d.drawn.filter((m) => m !== d.main) // its mascot is out of its desk
     const { feet, x } = d.pos
-    const left = `${Math.max(4, x + fw - 246)}px` // under the desk and its mascot
-    const top = `${feet + 6}px`
+    const left = `${Math.max(4, Math.round((x + fw - 6) * zoom) - 240)}px` // under the desk and its mascot, full size
+    const top = `${Math.round((feet + 6) * zoom)}px`
     if (d.tag.style.left !== left) d.tag.style.left = left
     if (d.tag.style.top !== top) d.tag.style.top = top
     const status = STATUS[modeOf(d.main.sim)] ?? 'idle'
@@ -937,6 +992,15 @@ function tick() {
   empty.hidden = agents.size > 0
 }
 setInterval(tick, TICK)
+
+// Fullscreen, for the TV: Chrome before 71 (the TV's is 63) has it only prefixed.
+const full = document.getElementById('full')
+const page = document.documentElement
+const enter = page.requestFullscreen || page.webkitRequestFullscreen
+if (enter) {
+  full.hidden = false
+  full.onclick = () => enter.call(page)
+}
 
 const events = new EventSource('api/stream')
 events.onopen = () => {
