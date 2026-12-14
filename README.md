@@ -39,16 +39,22 @@ orca plugin install RosaliePerron/orca-mascots
 
 Orca shows what the plugin can access and a fingerprint. Run the same command again with `--approve <fingerprint>`.
 
-Then open **Settings → Orca Mascots** in Orca:
+Then open **Settings → Plugins → Orca Mascots** in Orca:
 
 | Setting | |
 | --- | --- |
 | Dashboard server URL | e.g. `http://mascots.internal:8787`. Empty sends nothing. |
 | Server token | the server's `TOKEN` |
-| Your name on the dashboard | defaults to your OS user name |
+| Your name on the dashboard | set it: Orca doesn't pass plugins your OS user name, so left empty you show up as `dev` |
 | Share agent titles | off by default: the page shows only the agent kind (`claude`, `codex`…). Turned on, it shows the workspace and tab title, which often name the ticket you're on. |
 
 The status bar shows `Mascots: N` once it's reporting, `offline` if the server can't be reached or rejects the token, and `off` with no server URL. Your mascots appear on the page within about 20 seconds.
+
+If the settings don't show up in Orca, write them to the plugin's settings file instead. On Linux it's `~/.config/orca/plugins-data/rosalieperron.mascots/settings.json`. Orca reads that file each time the plugin asks for its settings, so they apply on the next heartbeat:
+
+```json
+{ "serverUrl": "http://mascots.internal:8787", "token": "some-shared-secret", "name": "your-name" }
+```
 
 ### What leaves your machine
 
