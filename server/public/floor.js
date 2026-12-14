@@ -1,5 +1,15 @@
-// Where desks go on the office floor: scattered, never overlapping. DOM-free, so
-// server/floor.test.mjs can check it.
+// Where desks go on the office floor: scattered, never overlapping; and which room an agent goes to.
+// DOM-free, so server/floor.test.mjs can check it and the server can share it.
+
+// An agent that hasn't worked for CHILL_AFTER takes a break in the chill room; one that has worked
+// for WAR_AFTER with no break that long moves to the war room. Waiting on its dev counts as not
+// working. The server stamps when each did what (server.mjs's stamp()).
+export const CHILL_AFTER = 60_000
+export const WAR_AFTER = 10 * 60_000
+export const roomFor = (a, now) =>
+  !a.isWorking
+    ? now - a.restSince >= CHILL_AFTER ? 'chill' : null
+    : a.activity !== 'waiting' && now - a.busySince >= WAR_AFTER ? 'war' : null
 
 // A desk takes a box: its patch of floor across (fw), and from REACH_UP above its mascot's feet (the
 // monitor, the mascot's hops) to REACH_DOWN below them (its nameplate). Boxes keep GAP between them.

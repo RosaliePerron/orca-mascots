@@ -3,7 +3,7 @@
 // the mod's band above the prompt (register.tsx) seen from the side: the agent's mascot on the right,
 // its subagents' mascots beside it toward the middle.
 import { ROWS, TICK, draw, hits, initial, modeOf, poke, receive, sprite, step } from './critter.js'
-import { EDGE, findSpot, REACH_DOWN } from './floor.js'
+import { EDGE, findSpot, REACH_DOWN, roomFor } from './floor.js'
 import { LABELS, lighting, sunElevation } from './sky.js'
 
 const PW = 4 // CSS px per sim pixel across, and PH down: a sim pixel is a quarter of a terminal
@@ -19,6 +19,10 @@ const HELPER_MIN = 12 // the fewest cells a subagent's mascot gets; past that, m
 const LEAVES = 1000 // ms a mascot gets for its exit before it's dropped (register.tsx's HELPER_LEAVES)
 const SAY_MS = 2600
 const WALK = 4 // px a wandering mascot covers per tick across the floor (half that front to back)
+const ROOM_H = 170 // the rooms along the front of the office, partition included
+const WALL_UP = 44 // a room's partition, from its foot up
+const ROOM_COLS = 12 // cells a mascot gets in a room: room to fidget, not to stroll
+const SEAT = 96 // px between seats in a row: a ROOM_COLS band each
 // What makes the mod's critter component call receive(); anything else (a heartbeat) leaves it be.
 const FIELDS = ['seq', 'isWorking', 'activity', 'drafting', 'position', 'isLeaving']
 
@@ -36,12 +40,16 @@ const DAY = {
   frame: '#fffaf0', sky: '#9fd4ff', cloud: '#ffffff', desk: '#8b5a2b', deskTop: '#a86d36', bezel: '#2b2f3a',
   pot: '#b5562f', leaf: '#3f8f4a', leaf2: '#5fb36a', metal: '#9aa3ad', metal2: '#7d8690', book: ['#c0392b', '#2c6fbb', '#e0a526', '#3f8f4a'],
   chair: '#2c4a8c', water: '#8fd3f4', board: '#fbfbf7', ink: '#2c6fbb', rug: '#2c3e73', rug2: '#3a4f8c',
+  chillWall: '#cfe0c8', carpet: '#5f8f7a', carpet2: '#6c9c86', couch: '#c0603a', couch2: '#d9774f',
+  warWall: '#3a404e', tile: '#4a505c', tile2: '#434853',
 }
 const NIGHT = {
   ...DAY,
   wall: '#3a3247', stripe: '#352d41', base: '#211b2a', floor: '#4a3a30', plank: '#3f3128', seam: '#352920',
   frame: '#6b6280', sky: '#101a3a', cloud: '#e8e6ff', desk: '#4e3420', deskTop: '#5e3f26', pot: '#7d3b21', leaf: '#2c6635', leaf2: '#3f8048',
   metal: '#5d6570', metal2: '#4b525b', chair: '#1f3566', water: '#4c7f99', board: '#c9c7d6', rug: '#1c2546', rug2: '#24305a',
+  chillWall: '#4a5648', carpet: '#2f4a3f', carpet2: '#365446', couch: '#6e3522', couch2: '#7f412b',
+  warWall: '#22262f', tile: '#2a2e36', tile2: '#26292f',
 }
 
 // The office's city and weather come from the server. Previews: ?at=2026-12-11T17:30-05:00 sets the
@@ -177,6 +185,7 @@ function apply(list) {
         agents.set(id, desk)
       }
       desk.leaveAt = null
+      desk.report = a // for its room (travel())
       desk.who.textContent = `${inst.name} · ${a.label}`
       desk.tag.style.setProperty('--dev', inst.color)
       setProps(desk.main, props)
@@ -216,15 +225,17 @@ function layout(desk) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  // Front rows first: they're drawn over the ones behind.
-  const desks = [...agents.values()].filter((d) => d.pos).sort((a, b) => b.pos.feet - a.pos.feet)
-  for (const desk of desks) {
-    const { feet, x } = desk.pos
-    const top = feet - FEET
-    if (e.offsetY < top || e.offsetY >= top + BAND || e.offsetX < x || e.offsetX >= x + fw) continue
-    const cell = Math.floor((e.offsetX - x - desk.inset) / (2 * PW))
-    const m = desk.drawn?.find((m) => cell >= m.offset && cell < m.offset + m.columns)
-    if (m && hits(m.sim, m.columns, { x: cell - m.offset })) return void (m.sim = poke(m.sim))
+  // Front rows first: they're drawn over the ones behind. A mascot seated in a room is a band of its own.
+  const bands = [...agents.values()].flatMap((d) => [
+    ...(d.pos ? [{ feet: d.pos.feet, x: d.pos.x + d.inset, list: d.drawn ?? [], at: (m) => m.offset }] : []),
+    ...(d.away?.seated ? [{ feet: d.away.feet, x: d.away.x - (ROOM_COLS * 2 - 20) * PW, list: [d.main], at: () => 0 }] : []),
+  ])
+  for (const b of bands.sort((p, q) => q.feet - p.feet)) {
+    const top = b.feet - FEET
+    if (e.offsetY < top || e.offsetY >= top + BAND) continue
+    const cell = Math.floor((e.offsetX - b.x) / (2 * PW))
+    const m = b.list.find((m) => cell >= b.at(m) && cell < b.at(m) + m.columns)
+    if (m && hits(m.sim, m.columns, { x: cell - b.at(m) })) return void (m.sim = poke(m.sim))
   }
 })
 
@@ -234,8 +245,9 @@ const R = (c, color, x, y, w, h) => {
 }
 
 // The room: back wall with windows onto the city's sky and whatever hangs on it, furniture against it,
-// ceiling lamps, a wooden floor and a rug. `env` is the time of day and weather (see environment()).
-function office(c, W, H, p, env) {
+// ceiling lamps, a wooden floor and a rug up to the rooms at the `front`. `env` is the time of day and
+// weather (see environment()).
+function office(c, W, H, front, p, env) {
   const { L, beat } = env
   R(c, p.wall, 0, 0, W, WALL)
   for (let x = 10; x < W; x += 20) R(c, p.stripe, x, 0, 5, WALL - 10)
@@ -246,12 +258,12 @@ function office(c, W, H, p, env) {
     for (let x = (row % 2) * 40 + 20; x < W; x += 80) R(c, p.seam, x, y - 10, 2, 10)
   }
   R(c, 'rgba(0,0,0,0.12)', 0, WALL, W, 4) // the wall's shadow on the floor
-  if (H - WALL > 120) {
+  if (front - WALL > 120) {
     // a big rug down the middle of the room, under the desks
     const rx = Math.round(W * 0.12)
-    R(c, p.rug, rx, WALL + 60, W - 2 * rx, H - WALL - 90)
-    R(c, p.rug2, rx + 8, WALL + 68, W - 2 * rx - 16, H - WALL - 106)
-    R(c, p.rug, rx + 14, WALL + 74, W - 2 * rx - 28, H - WALL - 118)
+    R(c, p.rug, rx, WALL + 60, W - 2 * rx, front - WALL - 90)
+    R(c, p.rug2, rx + 8, WALL + 68, W - 2 * rx - 16, front - WALL - 106)
+    R(c, p.rug, rx + 14, WALL + 74, W - 2 * rx - 28, front - WALL - 118)
   }
 
   const windows = []
@@ -379,6 +391,106 @@ function pane(c, x, i, lit, p, env) {
   if (L.kind === 'snow') R(c, '#f4f8ff', px, py + ph - 3, pw, 3)
 }
 
+// The rooms along the front of the office (floorPlan()), each behind a partition with a door: the
+// chill room (coffee, a couch, a game on the TV) and the war room (a chart in the red, a beacon,
+// pizza). Drawn at the partitions' foot, so whatever is behind them shows only through the doors.
+function rooms(c, plan, H, p, beat) {
+  const { top, base } = plan
+  const bounce = (n, span) => Math.abs((n % (2 * span)) - span) // 0 → span → 0 …
+  for (const r of [plan.chill, plan.war]) {
+    const war = r === plan.war
+    const w = r.x1 - r.x0
+    R(c, war ? p.tile : p.carpet, r.x0, base, w, H - base)
+    for (let y = base + 4, row = 0; y < H; y += 16, row++) {
+      for (let x = r.x0 + (row % 2) * 16; x < r.x1; x += 32) R(c, war ? p.tile2 : p.carpet2, x, war ? y - 4 : y, war ? 16 : 3, war ? 16 : 3)
+    }
+    R(c, 'rgba(0,0,0,0.15)', r.x0, base, w, 5) // the partition's shadow
+    for (const [x0, x1] of [[r.x0, r.door - 40], [r.door + 40, r.x1]]) {
+      R(c, war ? p.warWall : p.chillWall, x0, top, x1 - x0, WALL_UP)
+      R(c, p.frame, x0, top, x1 - x0, 3)
+      R(c, p.base, x0, base - 5, x1 - x0, 5)
+    }
+    R(c, p.base, r.door - 44, top, 4, WALL_UP) // the door's frame
+    R(c, p.base, r.door + 40, top, 4, WALL_UP)
+
+    c.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace'
+    c.textBaseline = 'middle'
+    const name = war ? 'WAR ROOM' : 'CHILL ROOM'
+    const nw = Math.ceil(c.measureText(name).width) + 10
+    const sx = r.door - 56 - nw
+    if (sx > r.x0 + 8) {
+      R(c, war ? '#b3261e' : p.frame, sx, top + 9, nw, 15)
+      c.fillStyle = war ? '#fff' : '#2b2f3a'
+      c.fillText(name, sx + 5, top + 17)
+    }
+    const right = r.x1 - r.door - 64 // what's free of the partition right of the door
+    if (!war) {
+      if (right >= 64) {
+        // a TV playing pong
+        const tx = r.door + 56
+        R(c, p.bezel, tx, top + 6, 64, 32)
+        R(c, '#10261a', tx + 3, top + 9, 58, 26)
+        const bx = tx + 8 + bounce(beat, 46)
+        const by = top + 11 + bounce(Math.floor(beat * 0.7), 20)
+        R(c, '#e8ffe8', bx, by, 2, 2)
+        R(c, '#e8ffe8', tx + 5, Math.min(top + 26, by - 3), 2, 7)
+        R(c, '#e8ffe8', tx + 57, Math.min(top + 26, Math.max(top + 10, by - 5)), 2, 7)
+      }
+      // a coffee machine at the end, steaming now and then
+      R(c, p.metal, r.x0 + 10, base - 44, 32, 6)
+      R(c, p.metal2, r.x0 + 12, base - 38, 28, 50)
+      R(c, p.bezel, r.x0 + 22, base - 22, 8, 4)
+      R(c, '#fffaf0', r.x0 + 21, base - 6, 10, 9)
+      if (beat % 30 < 15) R(c, 'rgba(255,255,255,0.5)', r.x0 + 24 + (beat % 2), base - 14, 2, 5)
+      const cw = Math.min(150, sx - 6 - (r.x0 + 62))
+      if (cw >= 70) {
+        // a couch against the partition
+        const cx = r.x0 + 62
+        R(c, p.couch, cx, base - 18, cw, 16)
+        R(c, p.couch2, cx, base - 4, cw, 10)
+        R(c, p.couch, cx + Math.floor(cw / 2), base - 16, 2, 12)
+        R(c, p.couch, cx - 6, base - 10, 8, 18)
+        R(c, p.couch, cx + cw - 2, base - 10, 8, 18)
+      }
+      if (right >= 140) {
+        // a plant in the corner
+        const gx = r.x1 - 44
+        R(c, p.leaf, gx + 12, base - 40, 8, 28)
+        R(c, p.leaf2, gx + 2, base - 32, 12, 12)
+        R(c, p.leaf2, gx + 18, base - 36, 12, 14)
+        R(c, p.pot, gx + 4, base - 12, 24, 22)
+      }
+    } else {
+      const cw = Math.min(150, right)
+      if (cw >= 64) {
+        // a chart heading the wrong way
+        const cx = r.door + 56
+        R(c, p.bezel, cx, top + 4, cw, 36)
+        R(c, '#1d0f12', cx + 3, top + 7, cw - 6, 30)
+        for (let i = 0, x = cx + 6; x < cx + cw - 8; i++, x += 3) {
+          const y = top + 10 + Math.min(24, Math.floor(i * 0.5) + (hash(`war${i + (beat >> 2)}`) % 6))
+          R(c, '#ff5a4f', x, y, 2, 2)
+        }
+        if (beat % 10 < 5) R(c, '#ff5a4f', cx + cw - 12, top + 9, 6, 6)
+      }
+      // a beacon on the partition, flashing
+      const on = beat % 10 < 5
+      if (on) R(c, 'rgba(255,59,48,0.18)', r.x0 + 12, top - 22, 30, 26)
+      R(c, p.metal2, r.x0 + 20, top - 4, 14, 4)
+      R(c, on ? '#ff3b30' : '#7a1c17', r.x0 + 22, top - 12, 10, 8)
+      if (right >= 220) {
+        // a stack of pizza boxes
+        const px = r.x1 - 60
+        for (let k = 0; k < 3; k++) {
+          R(c, '#d9b98a', px + (k % 2) * 3, base - 2 - k * 7, 40, 6)
+          R(c, '#b8956a', px + (k % 2) * 3, base + 3 - k * 7, 40, 1)
+        }
+      }
+    }
+  }
+  R(c, p.base, plan.war.x0 - 3, top, 6, H - top) // the wall between them
+}
+
 // A desk with its chair and a monitor that shows what its agent is up to.
 function desk(c, x, feet, mode, beat, p, v) {
   R(c, p.chair, x - 30, feet - 50, 20, 22)
@@ -434,7 +546,7 @@ function bubble(c, W, text, cx, top) {
   c.fillText(text, x + 6, y + 9.5)
 }
 
-function paint(W, H, env) {
+function paint(W, H, env, plan) {
   const palette = tint(env.L.daylight)
   const dpr = devicePixelRatio || 1
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
@@ -445,40 +557,44 @@ function paint(W, H, env) {
   }
   const c = ctx
   c.setTransform(dpr, 0, 0, dpr, 0, 0)
-  office(c, W, H, palette, env)
+  office(c, W, H, plan.top, palette, env)
 
-  // Back to front, so whatever is nearer the viewer (a desk, or a mascot out wandering) stands over
-  // what's behind it.
+  // Back to front, so whatever is nearer the viewer (a desk, a room's partition, a mascot out of its
+  // desk) stands over what's behind it.
   const bubbles = []
   const say = (m, cx, top) => m.say && m.sim.t < m.say.until && bubbles.push([m.say.text, cx, top + 2 * PH])
+  // A mascot's band from `ox` across, `top` down: the critter in whatever state it's in.
+  const band = (m, ox, top) => {
+    const { px, mark } = draw(m.sim, m.columns)
+    px.forEach((line, y) => line.forEach((lit, x) => lit && c.fillRect(ox + x * PW, top + y * PH, PW, PH)))
+    if (mark) {
+      c.font = `bold ${2 * PH - 2}px ui-monospace, monospace`
+      c.textBaseline = 'top'
+      c.fillText(mark.char, ox + mark.cell * 2 * PW, top + 1)
+    }
+    say(m, ox + ((Number.isFinite(m.sim.x) ? m.sim.x : m.columns * 2 - 20) + 8) * PW, top)
+  }
   const atDesk = (d) => {
     const { x, feet } = d.pos
     // at the mascot's home spot, so it stands in front of its own desk
     desk(c, x + fw - 150, feet, modeOf(d.main.sim), Math.floor(d.main.sim.t / TICK), palette, d.decor)
-    const x0 = x + d.inset
     const top = feet - FEET
     c.save()
     c.beginPath()
     c.rect(0, top, W, BAND)
     c.clip()
     c.fillStyle = d.dev.color
-    for (const m of d.drawn) {
-      if (m === d.main && d.wander) continue // it's out wandering
-      const ox = x0 + m.offset * 2 * PW
-      const { px, mark } = draw(m.sim, m.columns)
-      px.forEach((line, y) => line.forEach((lit, x) => lit && c.fillRect(ox + x * PW, top + y * PH, PW, PH)))
-      if (mark) {
-        c.font = `bold ${2 * PH - 2}px ui-monospace, monospace`
-        c.textBaseline = 'top'
-        c.fillText(mark.char, ox + mark.cell * 2 * PW, top + 1)
-      }
-      say(m, ox + ((Number.isFinite(m.sim.x) ? m.sim.x : m.columns * 2 - 20) + 8) * PW, top)
-    }
+    for (const m of d.drawn) band(m, x + d.inset + m.offset * 2 * PW, top)
     c.restore()
+  }
+  // In a room, its band sits so that its home is its seat.
+  const seated = (d) => {
+    c.fillStyle = d.dev.color
+    band(d.main, d.away.x - (d.main.columns * 2 - 20) * PW, d.away.feet - FEET)
   }
   // The critter's own sprite, walking (legs striding, eyes ahead) or, stopped, doing its waiting bounce.
   const walker = (d) => {
-    const w = d.wander
+    const w = d.away
     const beat = Math.floor(d.main.sim.t / TICK)
     const pose = {
       eyes: w.moving ? (w.dir < 0 ? 'left' : 'right') : beat % 40 === 0 ? 'shut' : 'front',
@@ -499,7 +615,11 @@ function paint(W, H, env) {
     say(d.main, w.x + 8 * PW, top)
   }
   const desks = [...agents.values()].filter((d) => d.pos)
-  const scene = [...desks.map((d) => [d.pos.feet, () => atDesk(d)]), ...desks.filter((d) => d.wander).map((d) => [d.wander.feet + 0.5, () => walker(d)])]
+  const scene = [
+    ...desks.map((d) => [d.pos.feet, () => atDesk(d)]),
+    ...desks.filter((d) => d.away).map((d) => [d.away.feet + 0.5, () => (d.away.seated ? seated(d) : walker(d))]),
+    [plan.base, () => rooms(c, plan, H, palette, env.beat)],
+  ]
   for (const [, paintIt] of scene.sort((a, b) => a[0] - b[0])) paintIt()
   for (const [text, cx, top] of bubbles) bubble(c, W, text, cx, top)
 }
@@ -507,33 +627,84 @@ function paint(W, H, env) {
 // Where the agent's mascot stands at its desk: the left of its sprite, in room px.
 const homeX = (d) => d.pos.x + d.inset + (d.main.offset * 2 + (Number.isFinite(d.main.sim.x) ? d.main.sim.x : d.main.columns * 2 - 20)) * PW
 
-// An agent waiting on its dev gets up and wanders the office, stopping here and there, then walks
-// back to its desk once it's no longer waiting (and only then picks up its desk animations again).
-function wander(d, W, H) {
-  const waiting = modeOf(d.main.sim) === 'waiting' && !d.leaveAt
-  if (!d.wander && !waiting) return
+// The rooms along the front of the office, side by side (drawn by rooms()): `top` is their
+// partitions' top, `base` their foot.
+function floorPlan(W, H) {
+  const top = H - ROOM_H
+  const mid = Math.round(W / 2)
+  const room = (x0, x1) => ({ x0, x1, door: Math.round((x0 + x1) / 2) })
+  return { top, base: top + WALL_UP, chill: room(0, mid), war: room(mid, W) }
+}
+
+// Seat i of a room, where its mascot's sprite stands: two staggered rows in front of the partition.
+function seat(plan, room, i) {
+  const perRow = Math.max(1, Math.floor((room.x1 - room.x0 - 184) / SEAT) + 1)
+  const k = i % (2 * perRow)
+  const lap = Math.floor(i / (2 * perRow)) // ponytail: past two full rows, newcomers squeeze in a step aside
+  const row = k % 2
+  return { x: room.x0 + 56 + Math.floor(k / 2) * SEAT + row * (SEAT / 2) + ((lap * 28) % (SEAT / 2)), feet: plan.base + 56 + row * 48 + (lap % 2) * 6 }
+}
+
+const freeSeat = (d, goal) => {
+  const taken = new Set([...agents.values()].filter((o) => o !== d && o.away?.goal === goal).map((o) => o.away.seat))
+  let i = 0
+  while (taken.has(i)) i++
+  return i
+}
+
+// Through a room's door, from the office in: just behind the partition, then just inside.
+const doorway = (plan, room) => [{ x: room.door - 32, feet: plan.top - 4 }, { x: room.door - 32, feet: plan.base + 30 }]
+
+// Where an agent's mascot goes. Waiting on its dev, it gets up and wanders the office with its `?`,
+// stopping here and there; long enough without work, or at work, it takes a seat in a room
+// (floor.js's roomFor); otherwise it's at its desk. A reaction (its turn ending) plays out where it
+// is before it sets off; rooms are entered and left by their door. Only back at its desk does it
+// pick up its desk animations again.
+// ponytail: its subagents' mascots stay at its desk, even while it's in the war room
+function travel(d, plan, W) {
+  const mode = modeOf(d.main.sim)
+  const goal = d.leaveAt
+    ? null
+    : mode === 'waiting'
+      ? 'wander'
+      : mode === 'happy' || mode === 'oops'
+        ? (d.away?.goal ?? 'desk')
+        : (roomFor(d.report, Date.now() + shift) ?? 'desk')
+  if (!d.away && goal !== 'wander' && !plan[goal]) return
   const t = d.main.sim.t
-  const w = (d.wander ??= { x: homeX(d), feet: d.pos.feet, tx: homeX(d), tfeet: d.pos.feet, restUntil: 0, dir: -1, moving: false })
-  if (d.leaveAt) return void (d.wander = null) // it leaves from its desk
-  if (!waiting) {
-    w.tx = homeX(d)
-    w.tfeet = d.pos.feet
-  } else if (!w.moving && t >= w.restUntil) {
-    w.tx = Math.round(8 + Math.random() * Math.max(0, W - 80))
-    w.tfeet = Math.round(FIRST + Math.random() * Math.max(0, H - REACH_DOWN - 16 - FIRST))
-    w.restUntil = Infinity // until it gets there
+  const a = (d.away ??= { x: homeX(d), feet: d.pos.feet, goal: 'desk', path: [], dir: -1, moving: false })
+  if (!goal) return void (a.seated || (d.away = null)) // it leaves from its seat in a room, or else from its desk
+  if (goal !== a.goal) {
+    // out by the door of the room it's in, if any, then in by its new room's
+    const from = a.feet > plan.top && (a.x < plan.war.x0 ? plan.chill : plan.war)
+    a.path = from ? doorway(plan, from).reverse().slice(a.feet > plan.base ? 0 : 1) : []
+    if (plan[goal]) a.path.push(...doorway(plan, plan[goal]))
+    Object.assign(a, { goal, seated: false, seat: plan[goal] ? freeSeat(d, goal) : null, rest: 0, spot: null })
   }
-  const dx = w.tx - w.x
-  const dy = w.tfeet - w.feet
-  w.moving = dx !== 0 || dy !== 0
-  if (!w.moving) {
-    if (!waiting) d.wander = null // back at its desk
-    return
+  if (a.seated) return void Object.assign(a, seat(plan, plan[goal], a.seat)) // the rooms move down as desks fill the floor
+  let to = a.path[0]
+  if (!to && goal === 'wander') {
+    if (t >= a.rest) {
+      a.spot = {
+        x: Math.round(8 + Math.random() * Math.max(0, W - 80)),
+        feet: Math.round(FIRST + Math.random() * Math.max(0, plan.top - REACH_DOWN - 16 - FIRST)),
+      }
+      a.rest = Infinity // until it gets there
+    }
+    to = a.spot
   }
-  if (dx) w.dir = Math.sign(dx)
-  w.x += Math.sign(dx) * Math.min(Math.abs(dx), WALK)
-  w.feet += Math.sign(dy) * Math.min(Math.abs(dy), WALK / 2)
-  if (w.x === w.tx && w.feet === w.tfeet) w.restUntil = t + 1500 + Math.random() * 3500
+  to ??= goal === 'desk' ? { x: homeX(d), feet: d.pos.feet } : seat(plan, plan[goal], a.seat)
+  const dx = to.x - a.x
+  const dy = to.feet - a.feet
+  a.moving = dx !== 0 || dy !== 0
+  if (dx) a.dir = Math.sign(dx)
+  a.x += Math.sign(dx) * Math.min(Math.abs(dx), WALK)
+  a.feet += Math.sign(dy) * Math.min(Math.abs(dy), WALK / 2)
+  if (a.x !== to.x || a.feet !== to.feet) return
+  if (to === a.path[0]) a.path.shift()
+  else if (goal === 'desk') d.away = null // back at its desk
+  else if (goal !== 'wander') a.seated = true
+  else if (a.rest === Infinity) a.rest = t + 1500 + Math.random() * 3500
 }
 
 function tick() {
@@ -557,19 +728,24 @@ function tick() {
   const tall = Math.max(MIN_H, Math.floor(innerHeight - room.offsetTop - 24))
   if (W !== placedFor) {
     placedFor = W
-    for (const d of agents.values()) d.pos = null
+    for (const d of agents.values()) {
+      d.pos = null
+      if (!d.away?.seated) d.away = null // a walker's path is in the old room's coordinates; it starts over from its desk
+    }
   }
   // Desks keep their spot; a newcomer takes one clear of all of them (floor.js).
   const placed = [...agents.values()].filter((d) => d.pos).map((d) => d.pos)
   for (const d of [...agents.values()].filter((d) => !d.pos).sort((a, b) => a.order - b.order)) {
-    d.pos = findSpot(d.decor, placed, { W, fw, top: FIRST, bottom: tall })
+    d.pos = findSpot(d.decor, placed, { W, fw, top: FIRST, bottom: tall - ROOM_H })
     placed.push(d.pos)
   }
-  const H = Math.max(tall, ...placed.map((p) => p.feet + REACH_DOWN + EDGE))
+  const H = Math.max(tall, ...placed.map((p) => p.feet + REACH_DOWN + EDGE + ROOM_H))
+  const plan = floorPlan(W, H)
 
   for (const d of agents.values()) {
     d.inset = fw - cols * 2 * PW
     d.drawn = layout(d)
+    if (d.away?.seated) d.main.columns = ROOM_COLS
     for (const m of [d.main, ...d.helpers.values()]) {
       m.sim = step(m.sim, m.columns)
       const mode = modeOf(m.sim)
@@ -579,7 +755,8 @@ function tick() {
         m.quipAt = m.sim.t + 25_000 + Math.random() * 35_000
       }
     }
-    wander(d, W, H)
+    travel(d, plan, W)
+    if (d.away) d.drawn = d.drawn.filter((m) => m !== d.main) // its mascot is out of its desk
     const { feet, x } = d.pos
     const left = `${Math.max(4, x + fw - 246)}px` // under the desk and its mascot
     const top = `${feet + 6}px`
@@ -593,7 +770,7 @@ function tick() {
   }
   const env = environment()
   if (skyLabel.textContent !== env.label) skyLabel.textContent = env.label
-  paint(W, H, env)
+  paint(W, H, env, plan)
   empty.hidden = agents.size > 0
 }
 setInterval(tick, TICK)
