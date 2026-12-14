@@ -56,6 +56,16 @@ If the settings don't show up in Orca, write them to the plugin's settings file 
 { "serverUrl": "http://mascots.internal:8787", "token": "some-shared-secret", "name": "your-name" }
 ```
 
+### Agents in WSL (or another runtime the plugin can't see)
+
+When Orca's desktop app runs on Windows and your agents run in its WSL runtime, the plugin installs on the Windows side, where Orca gives plugins neither those agents nor their status events, and the WSL runtime doesn't run plugins. You show up with no mascots. Run the bridge in WSL instead, next to the agents (Node 18+, nothing to install):
+
+```sh
+SERVER_URL=http://mascots.internal:8787 TOKEN=some-shared-secret NAME="your-name (WSL)" node bridge/bridge.mjs
+```
+
+It reads `orca agent list --json` every 3 seconds and reports like the plugin, as its own chip on the leaderboard. `SHARE_TITLES=1` shows workspace and title. It sends the same fields as the plugin, minus two it can't get from the CLI: tokens (keep the plugin installed for those) and subagents. Turns always end happy, since the CLI doesn't say how a turn ended.
+
 ### What leaves your machine
 
 Your dashboard name, a random id for your Orca, and one number: the tokens you've used today. For each agent: its kind (or its title, if you turn that on), whether it's working or waiting on you, how its last turn ended, and its subagents' state, keyed by opaque terminal and tool-call ids. Never prompts, code, file names, or session titles.
@@ -81,7 +91,7 @@ The mascot is the one from the [Claude mascot mod](https://github.com/RosaliePer
 
 ```sh
 orca plugin validate . && orca plugin test .   # worker test + server test
-node --test server/*.test.mjs                  # page and server tests
+node --test server/*.test.mjs bridge/*.test.mjs  # page, server and bridge tests
 orca plugin types . && tsc -p .                # type-check the worker
 orca plugin dev load .                         # prints the --approve fingerprint
 ```
