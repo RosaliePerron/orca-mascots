@@ -8,11 +8,21 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const POLL = 3000 // ms; `orca agent list` takes about half a second
+const POLL = 3000 // ms; each `orca` call takes about half a second
 const HEARTBEAT = 20_000 // as the plugin: the server forgets an instance after 3 missed beats
 
-// Orca keeps a pane's agent listed until the pane closes, days later for a forgotten worktree.
-export const isActive = (row, now, idleMs) => row.state !== 'done' || now - (row.updatedAt ?? 0) < idleMs
+// Orca lists an agent after its terminal closes, and in worktrees greyed out in its sidebar (`inactive`)
+// or left open for days. The office shows agents in live terminals (pane key `tabId:leafId`) of the
+// open worktrees used within the window, idle ones included, and any agent working or waiting on you.
+export const livePanes = (terminals) => new Set(terminals.filter((t) => t.connected).map((t) => `${t.tabId}:${t.leafId}`))
+export const shownWorktrees = (worktrees, now, windowMs) =>
+  new Set(
+    worktrees
+      .filter((w) => w.status !== 'inactive' && now - (w.lastActivityAt ?? 0) < windowMs)
+      .map((w) => w.worktreeId),
+  )
+export const isShown = (row, shown, live) =>
+  (row.kind !== 'terminal' || live.has(row.paneKey)) && (row.state !== 'done' || shown.has(row.worktreeId))
 
 const fresh = (label) => ({ label, isWorking: false, activity: 'working', blip: null, seq: 0, helpers: {} })
 
@@ -56,12 +66,12 @@ export const toReport = (instanceId, name, agents) => ({
   agents: [...agents].map(([key, a]) => ({ key, ...a, helpers: [] })),
 })
 
-const listAgents = (orca) =>
+const orcaJson = (orca, args) =>
   new Promise((resolve, reject) =>
-    execFile(orca, ['agent', 'list', '--json'], { timeout: 10_000, maxBuffer: 16 << 20 }, (err, out) => {
+    execFile(orca, [...args, '--json'], { timeout: 10_000, maxBuffer: 16 << 20 }, (err, out) => {
       if (err) return reject(err)
       try {
-        resolve(JSON.parse(out).result.agents)
+        resolve(JSON.parse(out).result)
       } catch (e) {
         reject(e)
       }
@@ -87,7 +97,7 @@ async function main() {
   const token = process.env.TOKEN ?? ''
   const name = String(process.env.NAME ?? '').trim() || process.env.USER || 'dev'
   const shareTitles = process.env.SHARE_TITLES === '1'
-  const idleMs = Number(process.env.IDLE_MINUTES ?? 30) * 60_000
+  const windowMs = Number(process.env.ACTIVE_HOURS ?? 24) * 3_600_000
   const orca = process.env.ORCA_CLI || 'orca'
   const instanceId = instanceIdFrom(process.env.STATE_FILE || join(homedir(), '.orca-mascots-bridge.json'))
 
@@ -99,12 +109,19 @@ async function main() {
 
   const tick = async () => {
     try {
-      const rows = (await listAgents(orca)).filter((r) => isActive(r, Date.now(), idleMs))
+      const [{ agents: all }, { worktrees }, { terminals }] = await Promise.all([
+        orcaJson(orca, ['agent', 'list']),
+        orcaJson(orca, ['worktree', 'ps', '--limit', '1000']),
+        orcaJson(orca, ['terminal', 'list', '--limit', '1000']),
+      ])
+      const shown = shownWorktrees(worktrees, Date.now(), windowMs)
+      const live = livePanes(terminals)
+      const rows = all.filter((r) => isShown(r, shown, live))
       const changed = reconcile(agents, rows, shareTitles, !first)
       first = false
       if (!changed && Date.now() - sentAt < HEARTBEAT) return
     } catch (e) {
-      return say(`orca agent list failed: ${e.message}`)
+      return say(`orca failed: ${e.message}`)
     }
     try {
       const res = await fetch(`${url}/api/report`, {
