@@ -3,7 +3,7 @@
 // the mod's band above the prompt (register.tsx) seen from the side: the agent's mascot on the right,
 // its subagents' mascots beside it toward the middle.
 import { ROWS, TICK, draw, hits, initial, modeOf, poke, receive, sprite, step } from './critter.js'
-import { EDGE, findSpot, GAP, grid, REACH_DOWN, roomFor } from './floor.js'
+import { EDGE, LABEL, packPods, REACH_DOWN, REACH_UP, roomFor, slot } from './floor.js'
 import { LABELS, lighting, skinOf, sunElevation } from './sky.js'
 
 const PW = 4 // CSS px per sim pixel across, and PH down: a sim pixel is a quarter of a terminal
@@ -141,7 +141,8 @@ const devs = new Map() // by instance id
 const agents = new Map() // by `${instance id}/${agent key}`
 let fw = DESK_W // a desk's patch of floor, in px
 let cols = SLOT // and in cells
-let placedFor = '' // the room size the desks were spread over; a new size spreads them again
+let placedFor = '' // the room size and teams the pods were laid out for; a change lays them out again
+let pods = new Map() // by dev: where its desks huddle (floor.js)
 let fit = 1 // below 1 when the agents need more desks than the window has room for: the office zooms out
 let zoom = 1 // what the office is drawn at: `fit`, or less if its floor grew anyway
 let arrivals = 0
@@ -191,7 +192,7 @@ function apply(list) {
     ids.add(inst.id)
     let dev = devs.get(inst.id)
     if (!dev) {
-      dev = { chip: el('li', 'dev'), rank: el('span', 'rank'), name: document.createTextNode(''), usage: el('b'), count: el('span') }
+      dev = { order: arrivals++, room: 0, chip: el('li', 'dev'), rank: el('span', 'rank'), name: document.createTextNode(''), usage: el('b'), count: el('span') }
       dev.chip.append(dev.rank, dev.name, dev.usage, dev.count)
       devs.set(inst.id, dev)
     }
@@ -201,6 +202,7 @@ function apply(list) {
     dev.chip.style.setProperty('--dev', inst.color)
     dev.rank.textContent = `${ids.size}.`
     dev.name.textContent = inst.name
+    dev.label = inst.name
     dev.usage.textContent = inst.session == null ? '–' : `${inst.session}%`
     dev.count.textContent = `· ${inst.agents.length}`
     dev.chip.title = `${inst.name}: ${inst.session == null ? 'usage unknown (older plugin, or no orca CLI on PATH)' : `${inst.session}% of the 5-hour session, ${inst.weekly ?? '–'}% of the week`}, ${inst.agents.length} agent${inst.agents.length === 1 ? '' : 's'}`
@@ -219,7 +221,7 @@ function apply(list) {
       }
       desk.leaveAt = null
       desk.report = a // for its room (travel())
-      desk.who.textContent = `${inst.name} · ${a.label}`
+      desk.who.textContent = a.label // the dev's name is over its pod
       desk.tag.style.setProperty('--dev', inst.color)
       setProps(desk.main, props)
 
@@ -801,8 +803,20 @@ function paint(W, H, env, plan) {
     }
     say(d.main, w.x + 8 * PW, top)
   }
+  // A pod's dev, in a nameplate over its back row, in their colour.
+  const podName = (dev, pod) => {
+    c.font = 'bold 16px ui-monospace, SFMono-Regular, Menlo, monospace'
+    c.textBaseline = 'middle'
+    const x = pod.x + fw - 190
+    const w = Math.ceil(c.measureText(dev.label).width) + 20
+    R(c, 'rgba(20,16,12,0.66)', x, pod.top, w, LABEL - 4)
+    R(c, dev.color, x, pod.top, 5, LABEL - 4)
+    c.fillStyle = dev.color
+    c.fillText(dev.label, x + 12, pod.top + (LABEL - 4) / 2 + 1)
+  }
   const desks = [...agents.values()].filter((d) => d.pos)
   const scene = [
+    ...[...pods].filter(([dev]) => desks.some((d) => d.dev === dev)).map(([dev, pod]) => [pod.top, () => podName(dev, pod)]),
     ...desks.map((d) => [d.pos.feet, () => atDesk(d)]),
     ...desks.filter((d) => d.away).map((d) => [d.away.feet + 0.5, () => (d.away.seated ? seated(d) : walker(d))]),
     ...[plan.chill, plan.war].map((r) => [r.base, () => aRoom(c, r, r === plan.war, palette, env.beat, env.skin)]),
@@ -814,20 +828,17 @@ function paint(W, H, env, plan) {
 // Where the agent's mascot stands at its desk: the left of its sprite, in room px.
 const homeX = (d) => d.pos.x + d.inset + (d.main.offset * 2 + (Number.isFinite(d.main.sim.x) ? d.main.sim.x : d.main.columns * 2 - 20)) * PW
 
-// How wide the open office is in a room `W` wide: whole columns of desks, the rooms taking the rest.
-function openWidth(W) {
-  const cols = Math.floor((W - Math.min(ROOMS_MIN, Math.round(W / 3)) - 2 * EDGE + GAP) / (DESK_W + GAP))
-  return cols < 1 ? W - Math.min(ROOMS_MIN, Math.round(W / 3)) : cols * (DESK_W + GAP) - GAP + 2 * EDGE
-}
+// How wide the open office is in a room `W` wide: the rooms take their column, the pods the rest.
+const openWidth = (W) => W - Math.min(ROOMS_MIN, Math.round(W / 3))
+const POD_TOP = FIRST - REACH_UP - LABEL // a back-row pod's name, so its first row's feet are at FIRST
 
-// The zoom at which a window W by `tall` has desks for `count` agents: the office drawn smaller,
-// with more floor, in the window's shape.
-function zoomFor(count, W, tall) {
+// The zoom at which a window W by `tall` has room for pods of `sizes` desks: the office drawn
+// smaller, with more floor, in the window's shape.
+function zoomFor(sizes, W, tall) {
   let z = 1
   for (; z > 0.3; z = Math.round(z * 100 - 5) / 100) {
     const open = openWidth(Math.round(W / z))
-    const g = grid({ W: open, fw: Math.min(DESK_W, open), top: FIRST, bottom: Math.round(tall / z) })
-    if (g.cols * g.rows >= count) break
+    if (packPods(sizes, { W: open, fw: Math.min(DESK_W, open), top: POD_TOP }).bottom + EDGE <= Math.round(tall / z)) break
   }
   return z
 }
@@ -936,27 +947,40 @@ function tick() {
   // tall / zoom in the office's own px, which everything else is in.
   const shown = room.parentNode.clientWidth - 40 // main's padding and the room's border (the room narrows if its floor grows)
   const tall = Math.max(MIN_H, Math.floor(innerHeight - room.offsetTop - 24)) // 24: the room's border and main's padding
-  // Zoomed out with room for two more, so agents coming and going around a size don't reshuffle the desks.
-  if (zoomFor(agents.size, shown, tall) < fit || zoomFor(agents.size + 2, shown, tall) > fit) fit = zoomFor(agents.size + 2, shown, tall)
+  // A pod per dev with agents, devs in the order they came in. A pod has room for a desk or two more
+  // than its dev has agents, so agents coming and going around a size don't reshuffle the desks.
+  const desks = [...agents.values()].sort((a, b) => a.order - b.order)
+  const crew = [...new Set(desks.map((d) => d.dev))].sort((a, b) => a.order - b.order)
+  for (const dev of crew) {
+    const n = desks.filter((d) => d.dev === dev).length
+    if (!dev.room || n > dev.room || n < dev.room - 3) dev.room = n + 1
+  }
+  const rooms = crew.map((dev) => dev.room)
+  if (zoomFor(rooms, shown, tall) !== fit) fit = zoomFor(rooms, shown, tall)
   const W = Math.round(shown / fit)
   const open = openWidth(W) // the open office, left of the rooms
   fw = Math.min(DESK_W, open)
   cols = Math.floor(fw / (2 * PW))
-  if (`${shown}x${tall}@${fit}` !== placedFor) {
-    placedFor = `${shown}x${tall}@${fit}`
+  const layoutKey = `${shown}x${tall}@${fit}:${crew.map((dev) => `${dev.order}/${dev.room}`).join()}`
+  if (layoutKey !== placedFor) {
+    placedFor = layoutKey
+    const { pods: laid } = packPods(rooms, { W: open, fw, top: POD_TOP })
+    pods = new Map(crew.map((dev, i) => [dev, laid[i]]))
     for (const d of agents.values()) {
       d.pos = null
       if (!d.away?.seated) d.away = null // a walker's path is in the old room's coordinates; it starts over from its desk
     }
   }
-  // Desks keep their spot; a newcomer takes one clear of all of them (floor.js).
-  const placed = [...agents.values()].filter((d) => d.pos).map((d) => d.pos)
-  for (const d of [...agents.values()].filter((d) => !d.pos).sort((a, b) => a.order - b.order)) {
-    d.pos = findSpot(d.decor, placed, { W: open, fw, top: FIRST, bottom: Math.round(tall / fit) })
-    placed.push(d.pos)
+  // Desks keep their spot; a newcomer takes the first free one in its dev's pod (floor.js).
+  for (const d of desks.filter((d) => !d.pos)) {
+    const pod = pods.get(d.dev)
+    const taken = new Set(desks.filter((o) => o.dev === d.dev && o.pos).map((o) => o.slot))
+    d.slot = 0
+    while (taken.has(d.slot)) d.slot++
+    d.pos = slot(pod, d.slot)
   }
   // ponytail: past the smallest zoom (zoomFor()), the floor grows instead and the office shrinks to fit, narrower than the page
-  const H = Math.max(Math.round(tall / fit), ...placed.map((p) => p.feet + REACH_DOWN + EDGE))
+  const H = Math.max(Math.round(tall / fit), ...[...pods.values()].map((p) => p.top + p.h + EDGE))
   zoom = tall / H
   const plan = floorPlan(open, W, H)
 
