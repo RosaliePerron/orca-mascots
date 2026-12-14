@@ -4,7 +4,7 @@
 // its subagents' mascots beside it toward the middle.
 import { ROWS, TICK, draw, hits, initial, modeOf, poke, receive, sprite, step } from './critter.js'
 import { EDGE, findSpot, REACH_DOWN, roomFor } from './floor.js'
-import { LABELS, lighting, sunElevation } from './sky.js'
+import { LABELS, lighting, skinOf, sunElevation } from './sky.js'
 
 const PW = 4 // CSS px per sim pixel across, and PH down: a sim pixel is a quarter of a terminal
 const PH = 8 // cell, which is twice as tall as it is wide
@@ -41,7 +41,7 @@ const DAY = {
   pot: '#b5562f', leaf: '#3f8f4a', leaf2: '#5fb36a', metal: '#9aa3ad', metal2: '#7d8690', book: ['#c0392b', '#2c6fbb', '#e0a526', '#3f8f4a'],
   chair: '#2c4a8c', water: '#8fd3f4', board: '#fbfbf7', ink: '#2c6fbb', rug: '#2c3e73', rug2: '#3a4f8c',
   chillWall: '#cfe0c8', carpet: '#5f8f7a', carpet2: '#6c9c86', couch: '#c0603a', couch2: '#d9774f',
-  warWall: '#3a404e', tile: '#4a505c', tile2: '#434853',
+  warWall: '#3a404e', tile: '#4a505c', tile2: '#434853', table: '#2d5fa8', table2: '#1f4580',
 }
 const NIGHT = {
   ...DAY,
@@ -49,14 +49,40 @@ const NIGHT = {
   frame: '#6b6280', sky: '#101a3a', cloud: '#e8e6ff', desk: '#4e3420', deskTop: '#5e3f26', pot: '#7d3b21', leaf: '#2c6635', leaf2: '#3f8048',
   metal: '#5d6570', metal2: '#4b525b', chair: '#1f3566', water: '#4c7f99', board: '#c9c7d6', rug: '#1c2546', rug2: '#24305a',
   chillWall: '#4a5648', carpet: '#2f4a3f', carpet2: '#365446', couch: '#6e3522', couch2: '#7f412b',
-  warWall: '#22262f', tile: '#2a2e36', tile2: '#26292f',
+  warWall: '#22262f', tile: '#2a2e36', tile2: '#26292f', table: '#16294d', table2: '#101e3a',
+}
+
+// Seasonal skins (sky.js's skinOf picks one by the date in the office's city): wall and rug colours by
+// day and by night, a garland along the top of the wall, something on every desk, and the windows.
+const SKINS = {
+  holidays: {
+    day: { rug: '#8c2a2a', rug2: '#a33a36' }, night: { rug: '#3f1515', rug2: '#4d1c1b' },
+    garland: 'bulb', colors: ['#ff4d4d', '#ffd84d', '#4dff88', '#4db8ff'], desk: 'hat', frost: true, tree: true,
+  },
+  winter: {
+    day: { wall: '#dde7ef', stripe: '#cfdce8', rug: '#4a6f96', rug2: '#5a80a8' }, night: { wall: '#2f3347', stripe: '#2b2f41', rug: '#1e2c44', rug2: '#253652' },
+    garland: 'flake', colors: ['#5d9bd1', '#8fc0e6', '#ffffff'], desk: 'mug', frost: true,
+  },
+  spring: {
+    day: { wall: '#e8f0d8', stripe: '#dde8c8', rug: '#6a8f5a', rug2: '#7da06a' }, night: { wall: '#343c34', stripe: '#30382f', rug: '#253a22', rug2: '#2d4529' },
+    garland: 'blossom', colors: ['#f7a8c8', '#ffffff', '#e57ba6'], desk: 'tulip', sill: ['#f7a8c8', '#ffd84d', '#e57ba6'],
+  },
+  summer: {
+    day: { wall: '#fbe8c0', stripe: '#f6dca8', rug: '#2a8a8f', rug2: '#36a0a3' }, night: { wall: '#3d3346', stripe: '#382e41', rug: '#14393c', rug2: '#1a4649' },
+    garland: 'flag', colors: ['#e74c3c', '#f4d03f', '#2c6fbb', '#3f8f4a'], desk: 'lemonade', sill: ['#e74c3c', '#ff7a6b', '#ffffff'],
+  },
+  autumn: {
+    day: { wall: '#f2dcc0', stripe: '#ead0ae', rug: '#8a4a22', rug2: '#a05a2a' }, night: { wall: '#3d3040', stripe: '#382b3a', rug: '#3a1f10', rug2: '#472714' },
+    garland: 'leaf', colors: ['#e67e22', '#c0392b', '#f4d03f', '#d35400'], desk: 'pumpkin', leaves: true,
+  },
 }
 
 // The office's city and weather come from the server. Previews: ?at=2026-12-11T17:30-05:00 sets the
-// clock, ?weather=75 (a WMO code, optionally ,cloud%) the weather.
+// clock, ?weather=75 (a WMO code, optionally ,cloud%) the weather, ?skin=autumn the skin.
 const preview = new URLSearchParams(location.search)
 const shift = preview.has('at') ? Date.parse(preview.get('at')) - Date.now() || 0 : 0
 const forced = preview.get('weather')?.split(',').map(Number)
+const forcedSkin = Object.keys(SKINS).includes(preview.get('skin')) ? preview.get('skin') : null
 let place = { name: 'Québec', lat: 46.8139, lon: -71.208, tz: 'America/Toronto' }
 let weather = null
 let clockFormat = null
@@ -64,8 +90,11 @@ let clockFormat = null
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
 const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
 const css = (c) => `rgb(${c.join(',')})`
-// The room's colours between night (0) and full daylight (1).
-const tint = (t) => Object.fromEntries(Object.entries(DAY).map(([k, v]) => [k, typeof v === 'string' ? css(mix(rgb(NIGHT[k]), rgb(v), t)) : v]))
+// The room's colours between night (0) and full daylight (1), in its skin.
+const tint = (t, skin) => {
+  const night = { ...NIGHT, ...skin.night }
+  return Object.fromEntries(Object.entries({ ...DAY, ...skin.day }).map(([k, v]) => [k, typeof v === 'string' ? css(mix(rgb(night[k]), rgb(v), t)) : v]))
+}
 const SKY = { night: rgb('#0e1836'), dusk: rgb('#e98c6e'), day: rgb('#8ec9f5'), greyDay: rgb('#aab4be'), greyNight: rgb('#20242f') }
 
 // What the windows and lights show right now: the sun's height over the city, its weather, its time.
@@ -75,7 +104,7 @@ function environment() {
   const w = forced ? { code: forced[0], cloud: forced[1] ?? (forced[0] >= 3 ? 100 : forced[0] * 30), temp: weather?.temp, wind: weather?.wind } : weather
   const L = lighting(elevation, w)
   if (clockFormat?.resolvedOptions().timeZone !== place.tz) {
-    clockFormat = new Intl.DateTimeFormat('en-CA', { timeZone: place.tz, hour: 'numeric', minute: '2-digit', hourCycle: 'h23' })
+    clockFormat = new Intl.DateTimeFormat('en-CA', { timeZone: place.tz, month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', hourCycle: 'h23' })
   }
   const parts = Object.fromEntries(clockFormat.formatToParts(now).map((x) => [x.type, x.value]))
   const hour = Number(parts.hour)
@@ -94,6 +123,8 @@ function environment() {
     arc: Math.min(1, Math.max(0, ((hour + minute / 60 + (elevation > -3 ? 0 : 12)) % 24 - 6) / 12)), // the moon once the sun's gone
     flash: L.kind === 'storm' && beat % 83 < 2,
     beat,
+    skin: SKINS[forcedSkin ?? skinOf(Number(parts.month), Number(parts.day))],
+    dim: 0.4 + 0.6 * L.daylight, // the skin's decorations fade into the dark with the room (all but lights)
     label: `${place.name} ${parts.hour}:${parts.minute}${w?.temp != null ? ` · ${Math.round(w.temp)} °C` : ''}${w ? ` · ${LABELS[w.code] ?? ''}` : ''}`,
   }
 }
@@ -309,6 +340,7 @@ function office(c, W, H, front, p, env) {
   // The sun (or moon) crosses the windows from east to west over the day.
   const lit = windows[Math.min(windows.length - 1, Math.max(0, Math.round(env.arc * (windows.length - 1))))]
   windows.forEach((x, i) => pane(c, x, i, x === lit, p, env))
+  garland(c, W, env)
 
   // Sunlight through the windows onto the floor, slanting with the sun; warmer when it's low.
   const shaft = 0.16 * L.daylight * (1 - L.cloud) * (L.kind === 'clear' ? 1 : 0.3)
@@ -327,6 +359,82 @@ function office(c, W, H, front, p, env) {
     for (let y = 18, w = 16; y < WALL + 40; y += 6, w += 9) R(c, 'rgba(255,214,140,0.045)', x + 1 - w / 2, y, w, 6)
   }
   if (env.flash) R(c, 'rgba(255,255,255,0.12)', 0, 0, W, H)
+}
+
+// The skin's garland, strung in scallops along the top of the wall. Holiday lights chase and glow.
+function garland(c, W, { skin, beat, dim, L }) {
+  const sag = (x) => 3 + Math.round(Math.sin(((x % 85) / 85) * Math.PI) * 9)
+  const lights = skin.garland === 'bulb'
+  c.globalAlpha = dim
+  for (let x = 0; x < W; x += 2) R(c, '#3b3b3b', x, sag(x), 2, 1)
+  c.globalAlpha = lights ? 1 : dim
+  for (let i = 0, x = 6; x < W; i++, x += 16) {
+    const y = sag(x) + 1
+    const color = skin.colors[(i + (lights ? beat >> 3 : 0)) % skin.colors.length]
+    if (lights) {
+      R(c, '#2b2b2b', x - 1, y, 3, 2)
+      if (L.lamps) {
+        c.globalAlpha = 0.22
+        R(c, color, x - 5, y - 1, 11, 12)
+        c.globalAlpha = 1
+      }
+      R(c, color, x - 2, y + 2, 5, 6)
+    } else if (skin.garland === 'flake') {
+      R(c, color, x, y, 2, 10)
+      R(c, color, x - 4, y + 4, 10, 2)
+      for (const [dx, dy] of [[-3, 1], [3, 1], [-3, 7], [3, 7]]) R(c, color, x + dx, y + dy, 2, 2)
+    } else if (skin.garland === 'blossom') {
+      R(c, color, x - 3, y + 1, 7, 7)
+      R(c, '#f4d03f', x - 1, y + 3, 3, 3)
+    } else if (skin.garland === 'flag') {
+      R(c, color, x - 6, y, 13, 3)
+      R(c, color, x - 4, y + 3, 9, 3)
+      R(c, color, x - 2, y + 6, 5, 3)
+    } else {
+      R(c, '#6b4226', x, y, 1, 2)
+      R(c, color, x - 2, y + 2, 5, 2)
+      R(c, color, x - 3, y + 4, 7, 3)
+      R(c, color, x - 1, y + 7, 3, 2)
+    }
+  }
+  c.globalAlpha = 1
+}
+
+// What sits on a desk in this skin, left of its monitor (its mascot stands to the right), or on the
+// monitor itself; `v` varies it from desk to desk.
+function trinket(c, x, feet, { skin, dim, beat }, v) {
+  c.globalAlpha = dim
+  const top = feet - 32 // the desk top
+  if (skin.desk === 'hat') {
+    // a Santa hat on the monitor's corner
+    R(c, '#d42a2a', x + 28, top - 39, 16, 5)
+    R(c, '#d42a2a', x + 31, top - 43, 11, 4)
+    R(c, '#d42a2a', x + 35, top - 46, 8, 3)
+    R(c, '#d42a2a', x + 40, top - 47, 6, 3)
+    R(c, '#d42a2a', x + 44, top - 45, 3, 4)
+    R(c, '#f4f4f4', x + 43, top - 42, 5, 5)
+    R(c, '#f4f4f4', x + 25, top - 35, 22, 4)
+  } else if (skin.desk === 'mug') {
+    R(c, ['#c0392b', '#2c6fbb', '#f0f0f4'][v % 3], x + 8, top - 9, 9, 9)
+    R(c, ['#c0392b', '#2c6fbb', '#f0f0f4'][v % 3], x + 17, top - 7, 3, 5)
+    if (beat % 20 < 12) R(c, 'rgba(255,255,255,0.6)', x + 11 + ((beat >> 2) % 2), top - 16, 2, 5)
+  } else if (skin.desk === 'tulip') {
+    R(c, '#3f8f4a', x + 12, top - 15, 2, 9)
+    R(c, '#3f8f4a', x + 14, top - 11, 3, 2)
+    R(c, ['#f7a8c8', '#ffd84d', '#e74c3c'][v % 3], x + 10, top - 20, 6, 6)
+    R(c, '#b5562f', x + 8, top - 7, 10, 7)
+  } else if (skin.desk === 'lemonade') {
+    R(c, '#fff3a0', x + 9, top - 12, 8, 12)
+    R(c, '#ffffff', x + 9, top - 12, 8, 1)
+    R(c, '#e74c3c', x + 14, top - 17, 2, 6)
+    R(c, '#f4d03f', x + 16, top - 13, 3, 3)
+  } else if (skin.desk === 'pumpkin') {
+    R(c, '#e67e22', x + 6, top - 8, 14, 8)
+    R(c, '#c4661a', x + 10, top - 8, 1, 8)
+    R(c, '#c4661a', x + 15, top - 8, 1, 8)
+    R(c, '#5a7a2a', x + 12, top - 11, 2, 3)
+  }
+  c.globalAlpha = 1
 }
 
 // One window: the sky, sun or moon and stars, clouds drifting with the wind, and what's falling.
@@ -382,19 +490,43 @@ function pane(c, x, i, lit, p, env) {
       R(c, '#ffffff', px + (((h >> 8) % pw) + Math.round(Math.sin((beat + h) / 7) * 3) + pw) % pw, py + (y % ph), 2, 2)
     }
   }
+  if (env.skin.leaves) {
+    // autumn leaves blowing past
+    for (let k = 0; k < 8; k++) {
+      const h = hash(`leaf${i}${k}`)
+      const y = (h % ph) + Math.floor(beat / 3)
+      R(c, env.skin.colors[h % 4], px + (((h >> 8) % pw) + beat + Math.round(Math.sin((beat + h) / 5) * 4)) % pw, py + (y % ph), 3, 3)
+    }
+  }
   if (L.kind === 'fog') R(c, 'rgba(225,228,232,0.6)', px, py, pw, ph)
   if (env.flash) R(c, 'rgba(255,255,255,0.75)', px, py, pw, ph)
+  if (env.skin.frost) {
+    // frost creeping in from the corners
+    for (const fx of [px, px + pw - 14]) R(c, 'rgba(255,255,255,0.4)', fx, py + ph - 6, 14, 6)
+    for (const fx of [px, px + pw - 6]) R(c, 'rgba(255,255,255,0.4)', fx, py + ph - 14, 6, 8)
+    for (const fx of [px, px + pw - 8]) R(c, 'rgba(255,255,255,0.3)', fx, py, 8, 4)
+  }
   c.restore()
   R(c, p.frame, x + 43, py, 4, ph)
   R(c, p.frame, px, py + ph / 2 - 2, pw, 4)
   // snow piled on the sill outside
   if (L.kind === 'snow') R(c, '#f4f8ff', px, py + ph - 3, pw, 3)
+  if (env.skin.sill) {
+    // a window box of flowers on the sill
+    for (let fx = px + 4; fx < px + pw - 4; fx += 8) {
+      R(c, p.leaf, fx + 1, py + ph - 12, 2, 6)
+      c.globalAlpha = env.dim
+      R(c, env.skin.sill[(fx >> 3) % env.skin.sill.length], fx, py + ph - 15, 4, 4)
+      c.globalAlpha = 1
+    }
+    R(c, p.deskTop, px - 2, py + ph - 6, pw + 4, 9)
+  }
 }
 
 // The rooms along the front of the office (floorPlan()), each behind a partition with a door: the
-// chill room (coffee, a couch, a game on the TV) and the war room (a chart in the red, a beacon,
+// chill room (coffee, a couch, a game on the TV, a ping-pong table) and the war room (a chart in the red, a beacon,
 // pizza). Drawn at the partitions' foot, so whatever is behind them shows only through the doors.
-function rooms(c, plan, H, p, beat) {
+function rooms(c, plan, H, p, beat, skin) {
   const { top, base } = plan
   const bounce = (n, span) => Math.abs((n % (2 * span)) - span) // 0 → span → 0 …
   for (const r of [plan.chill, plan.war]) {
@@ -436,6 +568,27 @@ function rooms(c, plan, H, p, beat) {
         R(c, '#e8ffe8', tx + 5, Math.min(top + 26, by - 3), 2, 7)
         R(c, '#e8ffe8', tx + 57, Math.min(top + 26, Math.max(top + 10, by - 5)), 2, 7)
       }
+      const tw = Math.min(200, r.x1 - 80 - (r.door + 52)) // clear of the door and the corner plant
+      if (tw >= 90) {
+        // a ping-pong table under the TV, paddles and ball left on it
+        const tx = r.door + 52
+        const ty = base + 8
+        const td = 32 // the top's depth, seen from above
+        R(c, 'rgba(0,0,0,0.15)', tx - 2, ty + td + 16, tw + 4, 4)
+        for (const lx of [tx + 6, tx + tw - 9]) R(c, p.metal2, lx, ty + td + 4, 3, 13)
+        R(c, p.table, tx, ty, tw, td)
+        for (const [lx, ly, lw, lh] of [[0, 0, tw, 2], [0, td - 2, tw, 2], [0, 0, 2, td], [tw - 2, 0, 2, td], [0, td / 2 - 1, tw, 1]]) R(c, p.frame, tx + lx, ty + ly, lw, lh)
+        R(c, p.table2, tx, ty + td, tw, 4)
+        const nx = tx + Math.floor(tw / 2) - 1
+        R(c, p.board, nx, ty - 6, 3, td + 6)
+        R(c, p.metal2, nx - 1, ty - 8, 5, 3)
+        R(c, p.metal2, nx - 1, ty + td - 2, 5, 3)
+        R(c, p.couch, tx + 20, ty + 7, 12, 10)
+        R(c, p.desk, tx + 32, ty + 10, 7, 4)
+        R(c, p.bezel, tx + tw - 32, ty + 15, 12, 10)
+        R(c, p.desk, tx + tw - 39, ty + 18, 7, 4)
+        R(c, p.frame, nx + 22, ty + 9, 4, 4)
+      }
       // a coffee machine at the end, steaming now and then
       R(c, p.metal, r.x0 + 10, base - 44, 32, 6)
       R(c, p.metal2, r.x0 + 12, base - 38, 28, 50)
@@ -452,7 +605,17 @@ function rooms(c, plan, H, p, beat) {
         R(c, p.couch, cx - 6, base - 10, 8, 18)
         R(c, p.couch, cx + cw - 2, base - 10, 8, 18)
       }
-      if (right >= 140) {
+      if (right >= 140 && skin.tree) {
+        // a holiday tree in the corner, its baubles blinking, a present under it
+        const gx = r.x1 - 56
+        R(c, '#6b4226', gx + 19, base - 8, 6, 14)
+        for (const [dx, dy, w] of [[0, -20, 44], [5, -32, 34], [10, -44, 24], [15, -54, 14], [19, -60, 6]]) R(c, p.leaf, gx + dx, base + dy, w, 12)
+        R(c, '#ffd84d', gx + 19, base - 66, 6, 6)
+        ;[[5, -14], [36, -16], [13, -27], [29, -26], [20, -18], [17, -40], [26, -38], [21, -50]].forEach(([dx, dy], k) => R(c, skin.colors[(k + (beat >> 3)) % skin.colors.length], gx + dx, base + dy, 4, 4))
+        R(c, '#c0392b', gx - 18, base - 2, 16, 12)
+        R(c, '#ffd84d', gx - 11, base - 2, 2, 12)
+        R(c, '#2c6fbb', gx + 46, base, 10, 8)
+      } else if (right >= 140) {
         // a plant in the corner
         const gx = r.x1 - 44
         R(c, p.leaf, gx + 12, base - 40, 8, 28)
@@ -547,7 +710,7 @@ function bubble(c, W, text, cx, top) {
 }
 
 function paint(W, H, env, plan) {
-  const palette = tint(env.L.daylight)
+  const palette = tint(env.L.daylight, env.skin)
   const dpr = devicePixelRatio || 1
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr)
@@ -578,6 +741,7 @@ function paint(W, H, env, plan) {
     const { x, feet } = d.pos
     // at the mascot's home spot, so it stands in front of its own desk
     desk(c, x + fw - 150, feet, modeOf(d.main.sim), Math.floor(d.main.sim.t / TICK), palette, d.decor)
+    trinket(c, x + fw - 150, feet, env, d.decor)
     const top = feet - FEET
     c.save()
     c.beginPath()
@@ -618,7 +782,7 @@ function paint(W, H, env, plan) {
   const scene = [
     ...desks.map((d) => [d.pos.feet, () => atDesk(d)]),
     ...desks.filter((d) => d.away).map((d) => [d.away.feet + 0.5, () => (d.away.seated ? seated(d) : walker(d))]),
-    [plan.base, () => rooms(c, plan, H, palette, env.beat)],
+    [plan.base, () => rooms(c, plan, H, palette, env.beat, env.skin)],
   ]
   for (const [, paintIt] of scene.sort((a, b) => a[0] - b[0])) paintIt()
   for (const [text, cx, top] of bubbles) bubble(c, W, text, cx, top)

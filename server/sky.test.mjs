@@ -1,7 +1,7 @@
 // node --test server/
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { kindOf, lighting, sunElevation } from './public/sky.js'
+import { kindOf, lighting, skinOf, sunElevation } from './public/sky.js'
 
 const QC = [46.8139, -71.208]
 
@@ -25,4 +25,9 @@ test('weather dims the day and turns the lamps on', () => {
   assert.ok(snowy.daylight < clear.daylight)
   assert.equal(snowy.lamps, true)
   assert.equal(lighting(-20, null).lamps, true)
+})
+
+test('the skin follows the calendar: holidays through Epiphany, then the seasons', () => {
+  const want = { '12-1': 'holidays', '12-14': 'holidays', '1-6': 'holidays', '1-7': 'winter', '3-19': 'winter', '3-20': 'spring', '6-24': 'summer', '9-22': 'autumn', '10-31': 'autumn', '11-30': 'autumn' }
+  for (const [md, skin] of Object.entries(want)) assert.equal(skinOf(...md.split('-').map(Number)), skin, md)
 })
