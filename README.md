@@ -56,13 +56,23 @@ If the settings don't show up in Orca, write them to the plugin's settings file 
 { "serverUrl": "http://mascots.internal:8787", "token": "some-shared-secret", "name": "your-name" }
 ```
 
+### Agents in WSL (or another runtime the plugin can't see)
+
+When Orca's desktop app runs on Windows and your agents run in its WSL runtime, the plugin installs on the Windows side, where Orca gives plugins neither those agents nor their status events, and the WSL runtime doesn't run plugins. You show up with no mascots. Run the bridge in WSL instead, next to the agents (Node 18+, nothing to install):
+
+```sh
+SERVER_URL=http://mascots.internal:8787 TOKEN=some-shared-secret NAME=your-name node bridge/bridge.mjs
+```
+
+It reads `orca agent list --json` every 3 seconds and reports like the plugin. Give it the same name as your plugin and the dashboard shows you once, with the plugin's tokens and the bridge's agents. `SHARE_TITLES=1` shows the agent's tab title, without the workspace name. Orca lists an agent until its pane closes, so the bridge leaves out agents idle for more than 30 minutes (`IDLE_MINUTES`); one working or waiting on you always shows. It sends the same fields as the plugin, minus two it can't get from the CLI: tokens (keep the plugin installed for those) and subagents. Turns always end happy, since the CLI doesn't say how a turn ended.
+
 ### What leaves your machine
 
 Your dashboard name, a random id for your Orca, and one number: the tokens you've used today. For each agent: its kind (or its title, if you turn that on), whether it's working or waiting on you, how its last turn ended, and its subagents' state, keyed by opaque terminal and tool-call ids. Never prompts, code, file names, or session titles.
 
 ## The office
 
-- **Leaderboard.** The header's legend maps each colour to its dev, ranked by tokens used today. Hover a chip for the exact count and that dev's agents. The count is the sum of `totalTokens` over the sessions in Orca's Agent Session History that were active since local midnight, read every minute. A session active today counts whole, earlier days included; subagent transcripts aren't counted. A dev on an older plugin or Orca shows `–` and ranks last.
+- **Leaderboard.** The header's legend maps each colour to its dev, ranked by tokens used today. Reports under the same name are one dev: their agents and tokens add up, in the colour of the first one seen. Hover a chip for the exact count and that dev's agents. The count is the sum of `totalTokens` over the sessions in Orca's Agent Session History that were active since local midnight, read every minute. A session active today counts whole, earlier days included; subagent transcripts aren't counted. A dev on an older plugin or Orca shows `–` and ranks last.
 - **Desks.** Each agent gets a desk somewhere on the floor and keeps it while it's running.
 - **Windows.** The light follows the sun in Québec City, worked out on the page, so it works offline. The server fetches the weather from [Open-Meteo](https://open-meteo.com) (no API key) every 10 minutes: clouds, rain, snow, fog and thunderstorms show in the windows and dim the room, and the ceiling lamps come on when it's dark. Change `PLACE` in `server/server.mjs` for your city. To preview, add `?at=2026-12-12T23:30-05:00` and/or `?weather=73` (a WMO weather code) to the page URL.
 
@@ -81,7 +91,7 @@ The mascot is the one from the [Claude mascot mod](https://github.com/RosaliePer
 
 ```sh
 orca plugin validate . && orca plugin test .   # worker test + server test
-node --test server/*.test.mjs                  # page and server tests
+node --test server/*.test.mjs bridge/*.test.mjs  # page, server and bridge tests
 orca plugin types . && tsc -p .                # type-check the worker
 orca plugin dev load .                         # prints the --approve fingerprint
 ```
