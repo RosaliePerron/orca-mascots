@@ -35,9 +35,9 @@
       #live[data-state='live']::before { color: var(--ok); }
       #live[data-state='down']::before { color: var(--down); }
       #sky { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
-      /* Who's in: one chip per Orca, in the colour its mascots wear, ranked by tokens used today. */
+      /* Who's in: one chip per Orca, in the colour its mascots wear, ranked by how much of their Claude plan's 5-hour session they've used. */
       #legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 0 auto; padding: 0; list-style: none; }
-      #legend::before { content: 'tokens today'; color: var(--muted); font-size: 12px; }
+      #legend::before { content: 'usage (5h)'; color: var(--muted); font-size: 12px; }
       .dev { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--card); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
       .dev::before { content: ''; width: 12px; height: 12px; border-radius: 3px; background: var(--dev); }
       .dev .rank { order: -1; }
@@ -71,7 +71,7 @@
       <h1>Orca Mascots</h1>
       <span id="live" data-state="down">connecting…</span>
       <span id="sky"></span>
-      <ol id="legend" aria-label="Devs by tokens used today"></ol>
+      <ol id="legend" aria-label="Devs by Claude usage this 5-hour session"></ol>
     </header>
     <main>
       <div id="room">

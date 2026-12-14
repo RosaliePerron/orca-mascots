@@ -50,8 +50,10 @@ const mood = (m) => ({
   seq: Number.isSafeInteger(m?.seq) ? m.seq : 0,
 })
 const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : [])
-// Most tokens first; null (an older plugin, or history not approved) after every count, then by name.
-export const byTokens = (a, b) => (b.tokens ?? -1) - (a.tokens ?? -1) || a.name.localeCompare(b.name)
+// A whole percent, or null (an older plugin, or no `orca` CLI on the dev's PATH).
+const pct = (v) => (Number.isFinite(v) ? Math.min(100, Math.max(0, Math.round(v))) : null)
+// Most of the 5-hour session used first; unknown after every percent, then by name.
+export const byUsage = (a, b) => (b.session ?? -1) - (a.session ?? -1) || a.name.localeCompare(b.name)
 
 // Reports come from other machines: rebuild them from known fields only, with every string capped.
 export function clean(r) {
@@ -59,7 +61,8 @@ export function clean(r) {
   return {
     id: r.instanceId,
     name: text(r.name, 40).trim() || 'dev',
-    tokens: Number.isSafeInteger(r.tokens) && r.tokens >= 0 ? r.tokens : null,
+    session: pct(r.session),
+    weekly: pct(r.weekly),
     agents: list(r.agents, 50)
       .map((a) => ({
         key: text(a?.key, 100),
@@ -76,7 +79,7 @@ export function clean(r) {
 
 // One dev, one chip: a dev reporting from several Orcas (the plugin on Windows and the bridge in WSL,
 // or two machines) shows once, with the first-seen instance's id and colour, every agent and the
-// tokens added up. `list` comes in first-seen order.
+// highest usage reported (likely one Claude account seen twice, so not added up). `list` comes in first-seen order.
 // ponytail: agent keys are Orca terminal and pane ids, unique enough across one dev's Orcas
 export function mergeByName(list) {
   const devs = new Map()
@@ -87,7 +90,7 @@ export function mergeByName(list) {
       continue
     }
     dev.agents.push(...i.agents)
-    if (i.tokens !== null) dev.tokens = (dev.tokens ?? 0) + i.tokens
+    for (const k of ['session', 'weekly']) if (i[k] !== null) dev[k] = Math.max(dev[k] ?? 0, i[k])
   }
   return [...devs.values()]
 }
@@ -117,7 +120,7 @@ const state = () =>
     place: PLACE,
     weather,
     instances: mergeByName([...instances.values()].sort((a, b) => seen.indexOf(a.id) - seen.indexOf(b.id)))
-      .sort(byTokens)
+      .sort(byUsage)
       .map(({ seenAt, ...i }) => i),
   })
 

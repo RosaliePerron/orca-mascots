@@ -152,7 +152,6 @@ const crewRoom = (columns, count) => {
 
 const el = (tag, cls) => Object.assign(document.createElement(tag), cls ? { className: cls } : {})
 const any = (list) => list[Math.floor(Math.random() * list.length)]
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 const hash = (s) => [...s].reduce((h, c) => Math.imul(h ^ c.codePointAt(0), 16777619), 2166136261) >>> 0
 
 function mascot(props) {
@@ -189,19 +188,19 @@ function apply(list) {
     ids.add(inst.id)
     let dev = devs.get(inst.id)
     if (!dev) {
-      dev = { chip: el('li', 'dev'), rank: el('span', 'rank'), name: document.createTextNode(''), tokens: el('b'), count: el('span') }
-      dev.chip.append(dev.rank, dev.name, dev.tokens, dev.count)
+      dev = { chip: el('li', 'dev'), rank: el('span', 'rank'), name: document.createTextNode(''), usage: el('b'), count: el('span') }
+      dev.chip.append(dev.rank, dev.name, dev.usage, dev.count)
       devs.set(inst.id, dev)
     }
-    legend.append(dev.chip) // keeps the server's order: most tokens first
+    legend.append(dev.chip) // keeps the server's order: most usage first
     dev.leaveAt = null
     dev.color = inst.color
     dev.chip.style.setProperty('--dev', inst.color)
     dev.rank.textContent = `${ids.size}.`
     dev.name.textContent = inst.name
-    dev.tokens.textContent = inst.tokens == null ? '–' : compact.format(inst.tokens)
+    dev.usage.textContent = inst.session == null ? '–' : `${inst.session}%`
     dev.count.textContent = `· ${inst.agents.length}`
-    dev.chip.title = `${inst.name}: ${inst.tokens == null ? 'tokens unknown (older plugin, or history access not approved)' : `${inst.tokens.toLocaleString('en')} tokens today`}, ${inst.agents.length} agent${inst.agents.length === 1 ? '' : 's'}`
+    dev.chip.title = `${inst.name}: ${inst.session == null ? 'usage unknown (older plugin, or no orca CLI on PATH)' : `${inst.session}% of the 5-hour session, ${inst.weekly ?? '–'}% of the week`}, ${inst.agents.length} agent${inst.agents.length === 1 ? '' : 's'}`
 
     const keys = new Set()
     for (const a of inst.agents) {

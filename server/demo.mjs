@@ -10,7 +10,7 @@ const devs = [
   { instanceId: 'demo-ana', name: 'Ana', agents: ['main · fix login', 'billing · refactor', 'docs · README'] },
   { instanceId: 'demo-bo', name: 'Bo', agents: ['api · rate limits', 'web · dark mode'] },
   { instanceId: 'demo-cy', name: 'Cy', agents: ['infra · terraform'] },
-].map((d, i) => ({ ...d, tokens: 2_000_000 - i * 100_000, agents: d.agents.map((label, i) => ({ key: `${d.instanceId}-${i}`, label, step: i * 2, seq: 0, helpers: [] })) }))
+].map((d, i) => ({ ...d, session: 70 - i * 20, weekly: 40 - i * 10, agents: d.agents.map((label, i) => ({ key: `${d.instanceId}-${i}`, label, step: i * 2, seq: 0, helpers: [] })) }))
 
 function advance(a) {
   a.step = (a.step + 1) % STATES.length
@@ -27,7 +27,7 @@ function advance(a) {
 
 async function send() {
   for (const d of devs) {
-    const body = { instanceId: d.instanceId, name: d.name, tokens: d.tokens, agents: d.agents.map(({ step, ...a }) => a) }
+    const body = { instanceId: d.instanceId, name: d.name, session: d.session, weekly: d.weekly, agents: d.agents.map(({ step, ...a }) => a) }
     await fetch(`${URL_}/api/report`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(TOKEN && { authorization: `Bearer ${TOKEN}` }) },
@@ -41,6 +41,6 @@ await send()
 setInterval(async () => {
   const d = devs[Math.floor(Math.random() * devs.length)]
   advance(d.agents[Math.floor(Math.random() * d.agents.length)])
-  d.tokens += Math.floor(20_000 + Math.random() * 60_000) // so the ranking reshuffles now and then
+  d.session = Math.min(100, d.session + Math.floor(Math.random() * 4)) // so the ranking reshuffles now and then
   await send()
 }, 1500)

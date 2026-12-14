@@ -19,21 +19,11 @@ test('turns Orca agent events into mascot moods and reports them', async () => {
         truncated: false,
       },
       'agents.list': { agents: [{ terminalId: 't1', title: 'Fix bug', agent: 'claude', state: 'done', stateStartedAt: 0 }] },
-      'agent.listSessions': {
-        sessions: [Date.now(), Date.now() - 60_000, Date.now() - 3 * 86_400_000].map((updatedAt, i) => ({
-          sessionId: `s${i}`, agent: 'claude', title: 'secret ticket', workspaceId: 'w1', hostId: 'local', branch: null,
-          createdAt: null, updatedAt, messageCount: 1, totalTokens: [1000, 500, 9999][i], running: false,
-        })),
-        truncated: false,
-      },
     },
   })
   const worker = await mountWorker(main, { host })
   await settle()
   assert.equal(sent.at(-1).name, 'rosalie')
-  // ponytail: assumes the test doesn't run within a minute after midnight
-  assert.equal(sent.at(-1).tokens, 1500, "today's sessions only")
-  assert.ok(!JSON.stringify(sent).includes('secret ticket'), 'session titles never leave')
   // Seen already idle: no celebration for a turn it didn't watch.
   assert.deepEqual(last(), { key: 't1', label: 'claude', isWorking: false, activity: 'working', blip: null, seq: 0, helpers: [] })
 
@@ -131,4 +121,14 @@ test("follows Orca's native chats, which have no terminal, by their session", as
 
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+})
+
+test("sends only the Claude plan's two usage percents, never the account they come with", () => {
+  const rateLimits = {
+    claude: { session: { usedPercent: 21.4, resetsAt: 1 }, weekly: { usedPercent: 3 }, planType: 'team', extraUsage: { spent: 9 } },
+    codex: { session: null, weekly: null, error: 'Codex not signed in' },
+  }
+  assert.deepEqual(main.usageOf(rateLimits), { session: 21, weekly: 3 })
+  assert.deepEqual(main.usageOf({ claude: { session: null, weekly: null, status: 'unavailable' } }), { session: null, weekly: null })
+  assert.deepEqual(main.usageOf(undefined), { session: null, weekly: null })
 })
