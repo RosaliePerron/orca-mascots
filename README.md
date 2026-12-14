@@ -27,6 +27,8 @@ Open `http://<host>:8787`. The token stops anyone else from posting to the serve
 
 Colours go out in the order devs first report, and are kept in a state file (`/data` in Docker, `~/.orca-mascots-instances.json` or `STATE_FILE` otherwise). Delete it to reset them.
 
+Old browsers, like the Chrome 63 in a 2019 Samsung TV, get `legacy.js`: the same page bundled down to Chrome 63 by esbuild in the Dockerfile's first stage, with a few polyfills (`server/legacy/`). The page picks it where `Array.prototype.at` is missing. Running the server with Node instead of Docker, build it once (and again after changing the page): `npx esbuild@0.24.2 server/legacy/entry.js --bundle --format=iife --target=chrome63 --tsconfig-raw={} --outfile=server/public/legacy.js`. Without it, old browsers get an empty office.
+
 To see the page without any Orca, run `node server/demo.mjs [server-url]` (with `TOKEN` set if the server has one). It adds three fake devs that cycle through every state, except two agents held still so the rooms fill: `web · dark mode` idles (chill room after a minute) and `infra · terraform` works non-stop (war room after ten).
 
 ## 2. Join the office (each dev)
@@ -92,7 +94,7 @@ The mascot is the one from the [Claude mascot mod](https://github.com/RosaliePer
 
 ```sh
 orca plugin validate . && orca plugin test .   # worker test + server test
-node --test server/*.test.mjs bridge/*.test.mjs  # page, server and bridge tests
+node --test server/*.test.mjs server/legacy/*.test.mjs bridge/*.test.mjs  # page, server, polyfill and bridge tests
 orca plugin types . && tsc -p .                # type-check the worker
 orca plugin dev load .                         # prints the --approve fingerprint
 ```

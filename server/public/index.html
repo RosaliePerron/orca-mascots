@@ -46,7 +46,7 @@
       /* The one office everyone's agents share. */
       #room { position: relative; border: 4px solid var(--trim); border-radius: 10px; overflow: hidden; background: var(--card); }
       canvas { display: block; cursor: pointer; image-rendering: pixelated; }
-      #empty { position: absolute; inset: auto 0 24px; margin: 0; text-align: center; color: #fff; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
+      #empty { position: absolute; left: 0; right: 0; bottom: 24px; margin: 0; text-align: center; color: #fff; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
       /* Each agent's nameplate, on the floor in front of its desk. */
       .tag { position: absolute; display: flex; justify-content: flex-end; gap: 4px; align-items: center; width: 240px; max-width: calc(100% - 8px); font: 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; pointer-events: none; }
       .tag > span { padding: 2px 5px; border-radius: 4px; white-space: nowrap; }
@@ -55,6 +55,15 @@
       .state[data-state='working'], .state[data-state='thinking'], .state[data-state='consulting'] { background: #2f7d4f; }
       .state[data-state='needs-you'] { background: #b7791f; }
       .state[data-state='asleep'] { background: #3d4a6b; }
+      /* Flex `gap` came in Chrome 84, `inset` in 87: browsers without `inset` (TVs) get margins instead. */
+      @supports not (inset: 0) {
+        header > * { margin: 4px 16px 4px 0; }
+        #legend > *, #legend::before { margin-left: 6px; }
+        .dev > *, .dev::before { margin-right: 6px; }
+        .dev > :last-child { margin-right: 0; }
+        .dev b { margin-left: 6px; } /* the name before it is a bare text node */
+        .tag > span + span { margin-left: 4px; }
+      }
     </style>
   </head>
   <body>
@@ -70,6 +79,10 @@
         <p id="empty">The office is empty. Install the Orca Mascots plugin and set its server URL to this page's address.</p>
       </div>
     </main>
-    <script type="module" src="app.js"></script>
+    <script>
+      // Browsers without Array.prototype.at (before Chrome 92, like a Samsung TV's Chrome 63) get
+      // legacy.js, the same page bundled down to Chrome 63 by the Dockerfile (see legacy/entry.js).
+      document.write([].at ? '<script type="module" src="app.js"><\/script>' : '<script src="legacy.js"><\/script>')
+    </script>
   </body>
 </html>
