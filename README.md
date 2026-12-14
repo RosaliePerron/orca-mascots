@@ -36,10 +36,12 @@ To see the page without any Orca, run `node server/demo.mjs [server-url]` (with 
 You need Orca 1.4.259 or later.
 
 ```sh
-orca plugin install RosaliePerron/orca-mascots
+orca plugin install RosaliePerron/orca-mascots@main
 ```
 
 Orca shows what the plugin can access and a fingerprint. Run the same command again with `--approve <fingerprint>`.
+
+`@main` makes the plugin follow this repo's `main` branch, so `orca plugin update rosalieperron.mascots` picks up new versions. Installed without it, the plugin is pinned to the commit it was installed from and `update` says so: run the install command above once more to follow `main`.
 
 Then open **Settings → Plugins → Orca Mascots** in Orca:
 
@@ -53,6 +55,8 @@ Then open **Settings → Plugins → Orca Mascots** in Orca:
 Agents in Orca's native Claude chat show up too, next to the ones in terminals. Orca keeps every chat a workspace ever had, so a chat shows while it's working or waiting on you, then for 30 minutes after its last turn. Orca runs no tool hooks for chats, so a chat's mascot gets no subagents and doesn't pick up `AskUserQuestion` (its status still shows when it waits on you).
 
 The status bar shows `Mascots: N` once it's reporting, `offline` if the server can't be reached or rejects the token, and `off` with no server URL. Your mascots appear on the page within about 20 seconds.
+
+Your usage % comes from the `orca` CLI. If your chip shows `–`, run `orca account list --json | grep -m2 usedPercent` in an Orca terminal. Two numbers mean it works. `command not found` means the CLI isn't on the PATH Orca starts with. No `usedPercent` lines mean Orca sees no Claude sign-in on this machine.
 
 If the settings don't show up in Orca, write them to the plugin's settings file instead. On Linux it's `~/.config/orca/plugins-data/rosalieperron.mascots/settings.json`. Orca reads that file each time the plugin asks for its settings, so they apply on the next heartbeat:
 
