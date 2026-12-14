@@ -96,3 +96,39 @@ test('turns Orca agent events into mascot moods and reports them', async () => {
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
+
+test("follows Orca's native chats, which have no terminal, by their session", async () => {
+  const now = Date.now()
+  const host = mockHost({
+    settings: { serverUrl: 'http://dash', name: 'rosalie', shareTitles: false },
+    results: {
+      'workspace.list': {
+        workspaces: [{ id: 'w2', kind: 'worktree', name: 'chatty', path: '/b', branch: 'main', hostId: 'local',
+          status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: now } }],
+        truncated: false,
+      },
+      'agents.list': {
+        agents: [
+          { terminalId: null, title: null, agent: 'claude', state: 'working', stateStartedAt: now, sessionId: 's1' },
+          { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: now - 3_600_000, sessionId: 's2' },
+          { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: now, sessionId: null },
+        ],
+      },
+      'agent.listSessions': { sessions: [], truncated: false },
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  await settle()
+  assert.deepEqual(sent.at(-1).agents.map((a: any) => [a.key, a.isWorking]), [['chat:s1', true]],
+    'a chat idle for an hour, and one without a session, stay off the floor')
+
+  await worker.emit('agent.status.changed', {
+    workspaceId: 'w2', paneKey: 'structured-agent-session-x:y', sessionId: 's1', state: 'done', receivedAt: 1,
+    mainAgent: { state: 'done', outcome: 'success', stateStartedAt: 1 },
+  })
+  await settle()
+  assert.deepEqual([last().isWorking, last().blip, last().seq], [false, 'happy', 1])
+
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})

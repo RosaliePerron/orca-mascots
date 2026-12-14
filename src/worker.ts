@@ -22,8 +22,9 @@ const HELPER_REACTS = 1600 // ms a finished subagent's mascot celebrates before 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 const BAD_ENDS = new Set(['failure', 'cancellation', 'interruption'])
 const TOKENS_EVERY = 60_000 // listSessions scans session history, so slower than the heartbeat
+const CHAT_IDLE = 30 * 60_000 // Orca lists every chat a workspace ever had; idle longer than this, it leaves (as the bridge)
 
-const agents = new Map<string, Agent>() // by terminal id
+const agents = new Map<string, Agent>() // by terminal id, or `chat:<session id>` for Orca's native chats
 let pushTimer: ReturnType<typeof setTimeout> | undefined
 let beat: ReturnType<typeof setInterval> | undefined
 let tokenBeat: ReturnType<typeof setInterval> | undefined
@@ -31,6 +32,15 @@ let tokens: number | null = null // used today, from Orca's Agent Session Histor
 let shownStatus = ''
 
 const fresh = (label: string): Agent => ({ label, isWorking: false, activity: 'working', blip: null, seq: 0, helpers: {} })
+
+// Orca's native chats have no terminal: they go by their agent session instead.
+export const keyOf = (a: { terminalId?: string | null; sessionId?: string | null }) =>
+  a.terminalId || (a.sessionId ? `chat:${a.sessionId}` : undefined)
+
+// A terminal agent shows until its pane closes; a chat never closes, so only while it's busy or recent.
+export function isShown(a: { terminalId?: string | null; state: State; stateStartedAt?: number }, now: number) {
+  return !!a.terminalId || a.state !== 'done' || now - (a.stateStartedAt ?? 0) < CHAT_IDLE
+}
 
 // Orca's status, as the mod's mood: blocked (a permission prompt) and waiting (a question) are the
 // mascot's "waiting on you"; done ends the turn, happily unless it failed or was cut short.
@@ -119,7 +129,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const reconcile = async () => {
     const { shareTitles } = await settings()
     const { workspaces } = await call('workspace.list', { includeStatus: true })
-    const open = workspaces.filter((w: any) => (w.status?.terminalCount ?? 1) > 0)
+    // A workspace with a chat in it can have no terminal: also keep the busy and recently active ones.
+    const now = Date.now()
+    const open = workspaces.filter(
+      (w: any) =>
+        !w.status || w.status.terminalCount > 0 || w.status.state !== 'inactive' || now - w.status.lastActivityAt < CHAT_IDLE,
+    )
     const rows = await Promise.all(
       open.map((w: any) =>
         call('agents.list', { workspaceId: w.id }).then(
@@ -130,18 +145,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     )
     const seen = new Set<string>()
     for (const { a, w } of rows.flat()) {
-      if (!a.terminalId) continue
-      seen.add(a.terminalId)
+      const key = keyOf(a) // ponytail: a chat Orca recorded no session for (old ones) is skipped
+      if (!key || !isShown(a, now)) continue
+      seen.add(key)
       const label = shareTitles ? `${w.name} · ${a.title ?? a.agent ?? 'agent'}` : (a.agent ?? 'agent')
-      const known = agents.get(a.terminalId)
+      const known = agents.get(key)
       if (known) {
         known.label = label
-        if (Date.now() - (a.stateStartedAt ?? 0) > HEARTBEAT) applyState(known, a.state, undefined, false)
+        if (now - (a.stateStartedAt ?? 0) > HEARTBEAT) applyState(known, a.state, undefined, false)
         continue
       }
       const added = fresh(label)
       applyState(added, a.state, undefined, false)
-      agents.set(a.terminalId, added)
+      agents.set(key, added)
     }
     for (const key of agents.keys()) if (!seen.has(key)) agents.delete(key)
   }
@@ -161,8 +177,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const catchUp = () => reconcile().catch((e) => orca.log(`reconcile: ${e?.message ?? e}`)).then(changed)
 
   orca.events.on('agent.status.changed', (p) => {
-    if (!p.terminalId) return // ponytail: panes Orca can't name a terminal for are skipped
-    const a = agents.get(p.terminalId)
+    const key = keyOf(p)
+    if (!key) return // ponytail: panes Orca names neither a terminal nor a session for are skipped
+    const a = agents.get(key)
     if (!a) return void catchUp() // a new agent: reconcile names it
     applyState(a, p.state, p.mainAgent?.outcome, true)
     changed()
@@ -170,6 +187,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   // These sit in the path of every tool call (Claude Code waits on them): state only, no I/O, no await.
   // Status events own isWorking and activity; the hooks only add AskUserQuestion and the subagents.
+  // Orca runs neither for its native chats, so a chat shows no subagents.
   orca.hooks.on('agent.tool.before', (e) => {
     const a = e.terminalId ? agents.get(e.terminalId) : undefined
     if (!a) return

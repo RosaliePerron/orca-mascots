@@ -50,6 +50,8 @@ Then open **Settings → Plugins → Orca Mascots** in Orca:
 | Your name on the dashboard | set it: Orca doesn't pass plugins your OS user name, so left empty you show up as `dev` |
 | Share agent titles | off by default: the page shows only the agent kind (`claude`, `codex`…). Turned on, it shows the workspace and tab title, which often name the ticket you're on. |
 
+Agents in Orca's native Claude chat show up too, next to the ones in terminals. Orca keeps every chat a workspace ever had, so a chat shows while it's working or waiting on you, then for 30 minutes after its last turn. Orca runs no tool hooks for chats, so a chat's mascot gets no subagents and doesn't pick up `AskUserQuestion` (its status still shows when it waits on you).
+
 The status bar shows `Mascots: N` once it's reporting, `offline` if the server can't be reached or rejects the token, and `off` with no server URL. Your mascots appear on the page within about 20 seconds.
 
 If the settings don't show up in Orca, write them to the plugin's settings file instead. On Linux it's `~/.config/orca/plugins-data/rosalieperron.mascots/settings.json`. Orca reads that file each time the plugin asks for its settings, so they apply on the next heartbeat:
@@ -70,7 +72,7 @@ It reads `orca agent list --json` every 3 seconds and reports like the plugin. G
 
 ### What leaves your machine
 
-Your dashboard name, a random id for your Orca, and one number: the tokens you've used today. For each agent: its kind (or its title, if you turn that on), whether it's working or waiting on you, how its last turn ended, and its subagents' state, keyed by opaque terminal and tool-call ids. Never prompts, code, file names, or session titles.
+Your dashboard name, a random id for your Orca, and one number: the tokens you've used today. For each agent: its kind (or its title, if you turn that on), whether it's working or waiting on you, how its last turn ended, and its subagents' state, keyed by opaque terminal, chat session and tool-call ids. Never prompts, code, file names, or session titles.
 
 ## The office
 
@@ -86,7 +88,7 @@ The mascot is the one from the [Claude mascot mod](https://github.com/RosaliePer
 | working, waiting on you (`?`) | yes: agent status `working` / `blocked` / `waiting`, and `AskUserQuestion` calls |
 | (new here) waiting on you: gets up from its desk and wanders the office with its `?` until you answer, then walks back | from the same statuses |
 | done: happy, or shaking on a failed or interrupted turn | yes: from the turn's outcome |
-| subagents get their own mascot, which enters, celebrates and leaves | yes: from `Agent` / `Task` tool calls |
+| subagents get their own mascot, which enters, celebrates and leaves | yes: from `Agent` / `Task` tool calls (not in Orca's native chat, which runs no tool hooks) |
 | idle wandering, falling asleep after 2 min, reacting to clicks | yes (on the page) |
 | typing / watching the prompt, deep thinking, consulting the advisor, a failed tool call | no: Orca exposes no signal for them |
 
