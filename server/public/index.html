@@ -27,7 +27,8 @@
       }
       * { box-sizing: border-box; }
       body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
-      header, main { max-width: 1400px; margin: 0 auto; padding: 0 16px; }
+      /* Full width and, below the header, the window's height: the page is up on a TV, so nothing to scroll. */
+      header, main { padding: 0 16px; }
       header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 20px; padding-bottom: 12px; }
       h1 { margin: 0; font-size: 20px; }
       #live { font-size: 12px; color: var(--muted); }
@@ -42,9 +43,13 @@
       .dev::before { content: ''; width: 12px; height: 12px; border-radius: 3px; background: var(--dev); }
       .dev .rank { order: -1; }
       .dev span { color: var(--muted); }
-      main { padding-bottom: 32px; }
+      #full { padding: 3px 10px; border: 0; border-radius: 999px; background: var(--card); color: var(--text); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+      /* Once fullscreen, the TV's back button or Esc leaves it. Separate rules: a browser drops a whole rule over a pseudo-class it doesn't know. */
+      :-webkit-full-screen #full { display: none; }
+      :fullscreen #full { display: none; }
+      main { padding-bottom: 16px; }
       /* The one office everyone's agents share. */
-      #room { position: relative; border: 4px solid var(--trim); border-radius: 10px; overflow: hidden; background: var(--card); }
+      #room { position: relative; margin: 0 auto; border: 4px solid var(--trim); border-radius: 10px; overflow: hidden; background: var(--card); }
       canvas { display: block; cursor: pointer; image-rendering: pixelated; }
       #empty { position: absolute; left: 0; right: 0; bottom: 24px; margin: 0; text-align: center; color: #fff; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
       /* Each agent's nameplate, on the floor in front of its desk. */
@@ -63,6 +68,7 @@
         .dev > :last-child { margin-right: 0; }
         .dev b { margin-left: 6px; } /* the name before it is a bare text node */
         .tag > span + span { margin-left: 4px; }
+        #full { margin: 4px 0 4px 16px; }
       }
     </style>
   </head>
@@ -72,6 +78,7 @@
       <span id="live" data-state="down">connecting…</span>
       <span id="sky"></span>
       <ol id="legend" aria-label="Devs by Claude usage this 5-hour session"></ol>
+      <button id="full" type="button" hidden>Fullscreen</button>
     </header>
     <main>
       <div id="room">

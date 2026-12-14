@@ -29,19 +29,36 @@ const seeded = (seed) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
-// A spot clear of every other desk, with feet between `top` and what fits above `bottom`; of a few
-// clear tries, the one farthest from the others (best-candidate sampling), so desks scatter rather
-// than line up. When nothing fits, the floor grows a desk deeper until something does.
+// The floor as cells a desk each: `cols` across W, `rows` of feet from `top` to what fits above
+// `bottom`. A cell is at least a desk's box and its gap, so a desk anywhere in one is clear of the
+// desks in the others: the floor takes exactly cols * rows desks.
+export function grid({ W, fw, top, bottom }) {
+  const edge = Math.max(0, Math.floor(Math.min(EDGE, (W - fw) / 2))) // a narrow room gives up its margin before a desk overflows
+  const cols = Math.max(1, Math.floor((W - 2 * edge + GAP) / (fw + GAP)))
+  const span = Math.max(0, bottom - REACH_DOWN - EDGE - top) // where feet can go
+  const rows = Math.max(1, Math.floor((span + TALL) / TALL))
+  return { edge, cols, rows, cw: (W - 2 * edge + GAP) / cols, rh: (span + TALL) / rows }
+}
+
+// A spot clear of every other desk, with feet between `top` and what fits above `bottom`: of the free
+// cells, the one farthest from the others (best-candidate sampling), somewhere in it, so a few desks
+// spread out over the floor. When every cell is taken, the floor grows a desk deeper until one is free.
 export function findSpot(seed, others, { W, fw, top, bottom }) {
   const rnd = seeded(seed)
-  const edge = Math.max(0, Math.floor(Math.min(EDGE, (W - fw) / 2))) // a narrow room gives up its margin before a desk overflows
   for (let floor = bottom; ; floor += TALL) {
+    const { edge, cols, rows, cw, rh } = grid({ W, fw, top, bottom: floor })
+    const cells = [...Array(cols * rows).keys()]
+    for (let i = cells.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1))
+      ;[cells[i], cells[j]] = [cells[j], cells[i]] // a seeded shuffle: ties go to a random cell
+    }
     let best = null
     let bestScore = -1
-    for (let t = 0; t < 40 && !(best && t >= 12); t++) {
+    for (const k of cells) {
+      // 1px less play than the cell has, so rounding never brings two desks closer than GAP
       const spot = {
-        x: Math.round(edge + rnd() * Math.max(0, W - fw - 2 * edge)),
-        feet: Math.round(top + rnd() * Math.max(0, floor - REACH_DOWN - EDGE - top)),
+        x: Math.round(edge + (k % cols) * cw + rnd() * Math.max(0, cw - fw - GAP - 1)),
+        feet: Math.round(top + Math.floor(k / cols) * rh + rnd() * Math.max(0, rh - TALL - 1)),
       }
       if (!others.every((o) => clear(o, spot, fw))) continue
       const score = Math.min(Infinity, ...others.map((o) => Math.max(Math.abs(o.x - spot.x) / fw, Math.abs(o.feet - spot.feet) / TALL)))
