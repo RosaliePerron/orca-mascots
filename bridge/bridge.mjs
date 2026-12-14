@@ -95,7 +95,7 @@ async function main() {
   const token = process.env.TOKEN ?? ''
   const name = String(process.env.NAME ?? '').trim() || process.env.USER || 'dev'
   const shareTitles = process.env.SHARE_TITLES === '1'
-  const windowMs = Number(process.env.ACTIVE_HOURS ?? 48) * 3_600_000
+  const windowMs = Number(process.env.ACTIVE_HOURS ?? 24) * 3_600_000
   const orca = process.env.ORCA_CLI || 'orca'
   const instanceId = instanceIdFrom(process.env.STATE_FILE || join(homedir(), '.orca-mascots-bridge.json'))
 

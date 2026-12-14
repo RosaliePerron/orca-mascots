@@ -41,7 +41,7 @@ test('closed panes leave, panes without a key are skipped, titles only when shar
 
 test('idle agents show from open worktrees used within the window; greyed-out or stale ones do not', () => {
   const now = 1_000_000_000
-  const window = 48 * 3_600_000
+  const window = 24 * 3_600_000
   const shown = shownWorktrees(
     [
       { worktreeId: 'open-recent', status: 'active', lastActivityAt: now - window + 1 },
