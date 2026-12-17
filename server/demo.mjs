@@ -3,7 +3,7 @@
 const URL_ = process.argv[2] ?? 'http://localhost:8787'
 const TOKEN = process.env.TOKEN ?? ''
 const STATES = ['working', 'waiting', 'happy', 'idle', 'oops', 'idle']
-// These two never change, so the rooms fill: the chill room after a minute, the war room after ten.
+// These two never change, so the rooms fill: the chill room after a minute, the war room after thirty.
 const HELD = { 'infra · terraform': 'working', 'web · dark mode': 'idle' }
 
 const devs = [

@@ -18,7 +18,7 @@ test("a dev's Orcas show as one dev: first-seen id and colour, every agent, the 
   assert.deepEqual(plugin.agents, [])
 })
 
-test('a minute without work sends an agent to the chill room; ten minutes of work with no such break, to the war room', () => {
+test('a minute without work sends an agent to the chill room; thirty minutes of work with no such break, to the war room', () => {
   const M = 60_000
   let agents = []
   const at = (t, isWorking, activity = 'working') => (agents = stamp([{ key: 'k', isWorking, activity }], agents, t))
@@ -27,15 +27,16 @@ test('a minute without work sends an agent to the chill room; ten minutes of wor
   assert.equal(room(M - 1), null)
   assert.equal(room(M), 'chill')
   at(M, true)
-  assert.equal(room(10 * M), null)
-  at(9 * M, false)
-  at(9 * M + 30_000, true) // half a minute between turns: the same stretch
-  assert.equal(room(11 * M), 'war')
-  at(12 * M, true, 'waiting')
-  assert.equal(room(30 * M), null) // waiting on its dev: it wanders, in no room
-  at(14 * M, true) // two minutes waiting: a break, the stretch starts over
-  assert.equal(room(23 * M), null)
-  assert.equal(room(24 * M), 'war')
+  assert.equal(room(30 * M), null)
+  at(29 * M, false)
+  at(29 * M + 30_000, true) // half a minute between turns: the same stretch
+  assert.equal(room(31 * M - 1), null)
+  assert.equal(room(31 * M), 'war')
+  at(32 * M, true, 'waiting')
+  assert.equal(room(60 * M), null) // waiting on its dev: it wanders, in no room
+  at(34 * M, true) // two minutes waiting: a break, the stretch starts over
+  assert.equal(room(63 * M), null)
+  assert.equal(room(64 * M), 'war')
 })
 
 test('reports are rebuilt from known fields only', () => {

@@ -5,7 +5,7 @@
 // for WAR_AFTER with no break that long moves to the war room. Waiting on its dev counts as not
 // working. The server stamps when each did what (server.mjs's stamp()).
 export const CHILL_AFTER = 60_000
-export const WAR_AFTER = 10 * 60_000
+export const WAR_AFTER = 30 * 60_000
 export const roomFor = (a, now) =>
   !a.isWorking
     ? now - a.restSince >= CHILL_AFTER ? 'chill' : null
