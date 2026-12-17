@@ -3,7 +3,7 @@
 // Node stdlib only:  SERVER_URL=http://mascots.internal:8787 TOKEN=secret NAME=you node bridge/bridge.mjs
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -71,17 +71,75 @@ export const toReport = (instanceId, name, agents, usage = { session: null, week
   agents: [...agents].map(([key, a]) => ({ key, ...a, helpers: [] })),
 })
 
-const orcaJson = (orca, args) =>
-  new Promise((resolve, reject) =>
-    execFile(orca, [...args, '--json'], { timeout: 10_000, maxBuffer: 16 << 20 }, (err, out) => {
-      if (err) return reject(err)
-      try {
-        resolve(JSON.parse(out).result)
-      } catch (e) {
-        reject(e)
+// Orca's CLI in WSL refuses `orca account list`, so there the usage comes from its Windows orca.exe.
+export function usageReader({ orcaJson, orca, distro, locate, say }) {
+  let windowsCli = null
+  let onWindows = false
+  let said = ''
+  const note = (line) => {
+    line = line.trim().replace(/\s*\n\s*/g, ': ') // execFile's messages end in a newline, stderr after another
+    line !== said && say((said = line))
+  }
+  return async () => {
+    try {
+      let refused
+      if (!onWindows) {
+        try {
+          const usage = usageOf((await orcaJson(orca, ['account', 'list'])).rateLimits)
+          said = ''
+          return usage
+        } catch (e) {
+          if (!distro) throw e
+          refused = e
+        }
       }
-    }),
+      const cli = (windowsCli ??= await locate())
+      if (!cli) throw new Error(`${refused.message.trim()}, and no Windows orca.exe was found: set ORCA_USAGE_CLI to its path`)
+      const { rateLimits } = await orcaJson(cli, ['account', 'list'])
+      const target = rateLimits?.claudeTarget
+      // ponytail: a WSL target without a distro is Windows' default one, taken here as this distro
+      onWindows = target?.runtime === 'wsl' && (!target.wslDistro || target.wslDistro === distro)
+      if (onWindows) {
+        note(`usage: from Windows Orca, ${cli}`)
+        return usageOf(rateLimits)
+      }
+      note(`usage: Windows Orca gives it for ${target?.wslDistro ?? target?.runtime ?? 'no runtime'}, not ${distro}: sending none`)
+      return { session: null, weekly: null }
+    } catch (e) {
+      windowsCli = null
+      onWindows = false
+      note(`usage failed: ${e.message}`)
+    }
+  }
+}
+
+// Each running Orca's folder, its terminal daemon's too, which has no CLI.
+// The default install folder covers an Orca run as administrator. UTF-8, or accented user folders come back mangled.
+const ORCA_FOLDERS = [
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+  'Get-Process Orca -ErrorAction SilentlyContinue | Where-Object Path | ForEach-Object { Split-Path $_.Path } | Select-Object -Unique',
+  "Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\\orca'",
+].join('; ')
+// ponytail: the full path, for a WSL with `appendWindowsPath = false`, assumes Windows on C: mounted at /mnt/c
+export const POWERSHELL = ['powershell.exe', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe']
+
+export async function findWindowsCli({ run, exists, override }) {
+  if (override) return override
+  const ask = (file, args) => run(file, args).then((out) => out.trim(), () => '')
+  let folders = ''
+  for (const powershell of POWERSHELL) folders ||= await ask(powershell, ['-NoProfile', '-NonInteractive', '-Command', ORCA_FOLDERS])
+  for (const folder of folders.split(/\s*\n\s*/)) {
+    const path = folder && (await ask('wslpath', ['-u', `${folder}\\resources\\bin\\orca.exe`]))
+    if (path && exists(path)) return path
+  }
+  return null
+}
+
+const run = (file, args) =>
+  new Promise((resolve, reject) =>
+    execFile(file, args, { timeout: 10_000, maxBuffer: 16 << 20 }, (err, out) => (err ? reject(err) : resolve(out))),
   )
+const orcaJson = (orca, args) => run(orca, [...args, '--json']).then((out) => JSON.parse(out).result)
 
 function instanceIdFrom(file) {
   try {
@@ -113,12 +171,19 @@ async function main() {
   let sentAt = 0
   let shown = ''
   const say = (line) => line !== shown && console.log((shown = line))
+  const readUsage = usageReader({
+    orcaJson,
+    orca,
+    distro: process.env.WSL_DISTRO_NAME,
+    locate: () => findWindowsCli({ run, exists: existsSync, override: process.env.ORCA_USAGE_CLI }),
+    say,
+  })
 
   const tick = async () => {
     // Off the agents' 3-second path, and a failure keeps the last one: it goes out with the next report.
     if (Date.now() - usageAt > USAGE_EVERY) {
       usageAt = Date.now()
-      orcaJson(orca, ['account', 'list']).then((r) => (usage = usageOf(r.rateLimits)), (e) => say(`usage failed: ${e.message}`))
+      readUsage().then((read) => read && (usage = read))
     }
     try {
       const [{ agents: all }, { worktrees }, { terminals }] = await Promise.all([

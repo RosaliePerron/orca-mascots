@@ -56,7 +56,7 @@ Agents in Orca's native Claude chat show up too, next to the ones in terminals. 
 
 The status bar shows `Mascots: N` once it's reporting, `offline` if the server can't be reached or rejects the token, and `off` with no server URL. Your mascots appear on the page within about 20 seconds.
 
-Your usage % comes from the `orca` CLI. If your chip shows `–`, run `orca account list --json | grep -m2 usedPercent` in an Orca terminal. Two numbers mean it works. `command not found` means the CLI isn't on the PATH Orca starts with. No `usedPercent` lines mean Orca sees no Claude sign-in on this machine.
+Your usage % comes from the `orca` CLI. If your chip shows `–`, run `orca account list --json | grep -m2 usedPercent` in an Orca terminal. Two numbers mean it works. `command not found` means the CLI isn't on the PATH Orca starts with. No `usedPercent` lines mean Orca sees no Claude sign-in on this machine. In a WSL terminal Orca refuses that command; the bridge reads the usage from Windows instead (see below).
 
 If the settings don't show up in Orca, write them to the plugin's settings file instead. On Linux it's `~/.config/orca/plugins-data/rosalieperron.mascots/settings.json`. Orca reads that file each time the plugin asks for its settings, so they apply on the next heartbeat:
 
@@ -73,6 +73,8 @@ SERVER_URL=http://mascots.internal:8787 TOKEN=some-shared-secret NAME=your-name 
 ```
 
 It reads `orca agent list --json` every 3 seconds and reports like the plugin. Give it the same name as your plugin and the dashboard shows you once, with the bridge's agents and the higher usage of the two. `SHARE_TITLES=1` shows the agent's tab title, without the workspace name. Orca still lists an agent after its terminal closes, so the bridge sends only agents in live terminals, and idle ones only from worktrees that are open (not greyed out in Orca's sidebar) and used in the last 24 hours (`ACTIVE_HOURS`); an agent working or waiting on you always shows. It sends the same fields as the plugin, usage included (read from `orca account list` every minute), minus subagents, which the CLI doesn't give. Turns always end happy, since the CLI doesn't say how a turn ended.
+
+Orca's CLI in WSL refuses `orca account list`, since the desktop app manages that runtime's accounts. There the bridge reads your usage from Orca's Windows CLI instead, the `orca.exe` under `resources\bin` in a running Orca's folder or in its default install folder, and keeps it only when Orca gives it for this distro (or for WSL without naming a distro, which Orca reads in Windows' default one). It says once, in its output, where it reads the usage from or why it can't. If it finds no `orca.exe`, point it at yours: `ORCA_USAGE_CLI=/mnt/c/Users/you/AppData/Local/Programs/orca/resources/bin/orca.exe`.
 
 ### What leaves your machine
 
