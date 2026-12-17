@@ -19,7 +19,7 @@ const MAIN_WIDTH = 32 // cells the main mascot wanders over (register.tsx)
 const HELPER_MIN = 12 // the fewest cells a subagent's mascot gets; past that, more go undrawn
 const LEAVES = 1000 // ms a mascot gets for its exit before it's dropped (register.tsx's HELPER_LEAVES)
 const SAY_MS = 2600
-const WALK = 4 // px a wandering mascot covers per tick across the floor (half that front to back)
+const WALK = 8 // px a wandering mascot covers per tick across the floor (half that front to back)
 const ROOMS_MIN = 300 // the rooms' column on the right, at least (a third of a narrow window)
 const WALL_UP = 44 // a room's back wall, from its foot up: low, like a partition
 const ROOM_COLS = 12 // cells a mascot gets in a room: room to fidget, not to stroll
@@ -787,7 +787,7 @@ function paint(W, H, env, plan) {
     const beat = Math.floor(d.main.sim.t / TICK)
     const pose = {
       eyes: w.moving ? (w.dir < 0 ? 'left' : 'right') : beat % 40 === 0 ? 'shut' : 'front',
-      stride: w.moving ? Math.floor(beat / 2) : 0,
+      stride: w.moving ? beat : 0, // a leg per tick, so the feet keep up with WALK
       tucked: false,
       squashed: false,
       arms: { left: 2, right: 2 },
